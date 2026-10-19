@@ -90,13 +90,21 @@ def test_non_numeric_response_is_returned_as_text():
     assert device.get_identification() == "MC2000B 2.1"
 
 
-def test_rejected_device_command_is_reported():
+def test_device_error_is_reported_without_driver_context():
     resource = FakeResource(responses={"blade=3": "blade=3\r\nCommand error OUT_OF_RANGE"})
     device = MC2000B()
     device._instr = resource
 
-    with pytest.raises(RuntimeError, match="rejected"):
+    with pytest.raises(RuntimeError) as error:
         device.blade = 3
+    assert str(error.value) == "Command error OUT_OF_RANGE"
+
+
+def test_parse_response_takes_only_response_and_preserves_error_lines():
+    assert str(inspect.signature(MC2000B._parse_response)) == "(response: 'str') -> 'str'"
+    with pytest.raises(RuntimeError) as error:
+        MC2000B._parse_response("Command error\nOUT_OF_RANGE")
+    assert str(error.value) == "Command error\nOUT_OF_RANGE"
 
 
 def test_setters_reject_non_finite_values_before_io():

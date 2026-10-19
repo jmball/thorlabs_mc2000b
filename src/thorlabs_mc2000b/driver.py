@@ -120,8 +120,12 @@ class MC2000B:
                 except pyvisa.errors.VisaIOError as error:
                     if error.error_code != constants.StatusCode.error_timeout:
                         raise
-            self._validate_identification(self._parse_response("id?", instr.query("id?")))
-            self._parse_response("verbose=0", instr.query("verbose=0"))
+            self._validate_identification(self._parse_response(
+                self._remove_command_echo("id?", instr.query("id?"))
+            ))
+            self._parse_response(self._remove_command_echo(
+                "verbose=0", instr.query("verbose=0")
+            ))
         except BaseException:
             try:
                 instr.close()
@@ -138,15 +142,20 @@ class MC2000B:
             instr.close()
 
     @staticmethod
-    def _parse_response(command: str, response: str) -> str:
-        """Remove optional command echo and validate a device response."""
+    def _remove_command_echo(command: str, response: str) -> str:
+        """Remove an optional command echo from a device response."""
         lines = [line.strip() for line in response.replace("\r", "\n").splitlines()]
         lines = [line for line in lines if line]
         if lines and lines[0].casefold() == command.casefold():
             lines.pop(0)
-        text = " ".join(lines).strip()
+        return "\n".join(lines)
+
+    @staticmethod
+    def _parse_response(response: str) -> str:
+        """Validate and return a device response."""
+        text = response.strip()
         if "command error" in text.lower() or text.lower().startswith("error"):
-            raise RuntimeError(f"MC2000B rejected {command!r}: {text}")
+            raise RuntimeError(text)
         return text
 
     @staticmethod
@@ -157,7 +166,8 @@ class MC2000B:
     def _query(self, command: str) -> str:
         if self._instr is None:
             raise RuntimeError(_NOT_CONNECTED)
-        return self._parse_response(command, self._instr.query(command))
+        response = self._remove_command_echo(command, self._instr.query(command))
+        return self._parse_response(response)
 
     def _write(self, command: str) -> str:
         """Send a command and consume its prompt-terminated acknowledgement."""
