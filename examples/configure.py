@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import os
-import sys
+import time
 
 import pyvisa
 
@@ -19,33 +18,6 @@ def parse_args() -> argparse.Namespace:
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     return args
-
-
-def read_key() -> str:
-    """Read one key without waiting for Enter when attached to a terminal."""
-    if os.name == "nt" and sys.stdin.isatty():
-        import msvcrt
-
-        key = msvcrt.getwch()
-        if key == "\x03":
-            raise KeyboardInterrupt
-        return key
-
-    if os.name != "nt" and sys.stdin.isatty():
-        import termios
-        import tty
-
-        fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
-        try:
-            tty.setcbreak(fd)
-            return sys.stdin.read(1)
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-
-    # For redirected input, consume one character. EOF is returned unchanged
-    # so the caller can stop safely instead of waiting for a key.
-    return sys.stdin.read(1)
 
 
 def main() -> int:
@@ -73,17 +45,19 @@ def main() -> int:
             print(f"Reference output frequency: {chopper.reference_output_frequency:g} Hz")
             print(f"Phase: {chopper.phase:g} degrees")
 
-            print("Press Enter to start; any other key aborts: ", end="", flush=True)
-            key = read_key()
-            print()
-            if key not in ("\r", "\n"):
+            try:
+                response = input("Press Enter to start the chopper. Press Ctrl+C to abort.")
+            except EOFError:
+                print("\nNo input received; chopper remains disabled.")
+                return 1
+            if response:
                 print("Aborted; chopper remains disabled.")
                 return 1
 
             chopper.enable = True
-            print("Chopper enabled. Press any key to stop (Ctrl-C also works).")
-            if read_key() == "":
-                print("No input available; stopping chopper.")
+            print("Chopper enabled for 5 seconds. Press Ctrl+C to stop early.")
+            time.sleep(5)
+            print("Stopping chopper.")
         except KeyboardInterrupt:
             print("Stopping chopper...")
         finally:
