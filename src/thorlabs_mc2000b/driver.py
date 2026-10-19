@@ -189,14 +189,7 @@ class MC2000B:
         return self._write("restore")
 
     def _get_float(self, command: str) -> float:
-        response = self._query(command + "?")
-        try:
-            value = float(response)
-        except ValueError as error:
-            raise RuntimeError(f"Invalid numeric response for {command}?: {response!r}") from error
-        if not math.isfinite(value):
-            raise RuntimeError(f"Non-finite response for {command}?: {response!r}")
-        return value
+        return float(self._query(command + "?"))
 
     def _set_float(
         self,
@@ -216,10 +209,7 @@ class MC2000B:
         self._write(f"{command}={number:g}")
 
     def _get_integer(self, command: str) -> int:
-        value = self._get_float(command)
-        if not value.is_integer():
-            raise RuntimeError(f"Invalid integer response for {command}?: {value!r}")
-        return int(value)
+        return int(self._query(command + "?"))
 
     def _set_integer(
         self,
@@ -237,10 +227,7 @@ class MC2000B:
         self._set_float(command, number, minimum=minimum, maximum=maximum)
 
     def _get_flag(self, command: str) -> bool:
-        value = self._get_integer(command)
-        if value not in (0, 1):
-            raise RuntimeError(f"Invalid flag response for {command}?: {value!r}")
-        return bool(value)
+        return bool(self._get_integer(command))
 
     def _set_flag(self, command: str, value: bool) -> None:
         if value not in (True, False, 0, 1):

@@ -84,6 +84,41 @@ def test_queries_properties_and_setters_use_documented_commands():
     assert resource.commands == ["freq?", "nharmonic=3"]
 
 
+def test_numeric_getters_use_native_float_and_integer_conversion():
+    resource = FakeResource(responses={
+        "freq?": "125.5",
+        "blade?": "3",
+        "enable?": "2",
+    })
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.frequency == 125.5
+    assert device.blade == 3
+    assert device.enable is True
+    assert resource.commands == ["freq?", "blade?", "enable?"]
+
+
+@pytest.mark.parametrize(("command", "property_name"), [
+    ("freq?", "frequency"),
+    ("blade?", "blade"),
+])
+def test_nonnumeric_getter_responses_raise_native_value_error(command, property_name):
+    device = MC2000B()
+    device._instr = FakeResource(responses={command: "not a number"})
+
+    with pytest.raises(ValueError):
+        getattr(device, property_name)
+
+
+def test_numeric_getter_still_reports_instrument_errors():
+    device = MC2000B()
+    device._instr = FakeResource(responses={"freq?": "Command error BAD_QUERY"})
+
+    with pytest.raises(RuntimeError, match="Command error BAD_QUERY"):
+        _ = device.frequency
+
+
 def test_commands_and_identity_are_read_only_properties():
     resource = FakeResource(responses={
         "id?": "id?\r\nMC2000B 2.1",
@@ -131,6 +166,14 @@ def test_device_error_is_reported_without_driver_context():
     with pytest.raises(RuntimeError) as error:
         device.blade = 3
     assert str(error.value) == "Command error OUT_OF_RANGE"
+
+
+def test_fractional_integer_response_uses_native_int_error():
+    device = MC2000B()
+    device._instr = FakeResource(responses={"blade?": "3.5"})
+
+    with pytest.raises(ValueError):
+        _ = device.blade
 
 
 def test_parse_response_takes_only_response_and_preserves_error_lines():
