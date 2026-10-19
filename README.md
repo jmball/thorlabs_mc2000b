@@ -52,6 +52,19 @@ For a read-only command-line example:
 uv run python examples/cli.py 'ASRL2::INSTR'
 ```
 
+For a configuration walkthrough that selects the supplied MC1F10HP blade,
+uses its INT-OUTER reference at 100 Hz, sets the reference output to INNER and
+the phase to 0°, then runs until Enter or Ctrl-C:
+
+```sh
+uv run python examples/configure.py 'ASRL2::INSTR'
+```
+
+The blade setting tells the controller which blade is physically installed; it
+does not change the blade. The example disables the motor before configuring
+and again before disconnecting. See the Thorlabs manual's Chapters 5 and 8 for
+the operating modes and blade-dependent command indices.
+
 ## Tests
 
 Run mock-backed tests without connecting hardware:
