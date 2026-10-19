@@ -75,7 +75,7 @@ def test_connect_sets_documented_serial_framing_and_default_timeout(monkeypatch)
 
 
 def test_queries_properties_and_setters_use_documented_commands():
-    resource = FakeResource(responses={"freq?": "freq?\r\n125.5", "nharmonic=3": "nharmonic=3\r\n"})
+    resource = FakeResource(responses={"freq?": "125.5", "nharmonic=3": ""})
     device = MC2000B()
     device._instr = resource
 
@@ -121,8 +121,8 @@ def test_numeric_getter_still_reports_instrument_errors():
 
 def test_commands_and_identity_are_read_only_properties():
     resource = FakeResource(responses={
-        "id?": "id?\r\nMC2000B 2.1",
-        "?": "?\r\nCommands: freq?, blade?",
+        "id?": "MC2000B 2.1",
+        "?": "Commands: freq?, blade?",
     })
     device = MC2000B()
     device._instr = resource
@@ -159,7 +159,7 @@ def test_blade_name_rejects_invalid_index_returned_by_controller():
 
 
 def test_device_error_is_reported_without_driver_context():
-    resource = FakeResource(responses={"blade=3": "blade=3\r\nCommand error OUT_OF_RANGE"})
+    resource = FakeResource(responses={"blade=3": "Command error OUT_OF_RANGE"})
     device = MC2000B()
     device._instr = resource
 

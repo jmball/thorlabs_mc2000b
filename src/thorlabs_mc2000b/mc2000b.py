@@ -121,7 +121,7 @@ class MC2000B:
                     if error.error_code != constants.StatusCode.error_timeout:
                         raise
             # Route setup through the same exchange and property implementations
-            # used after connection, so echoes and device errors behave alike.
+            # used after connection.
             self._instr = instr
             _ = self.identity
             self.verbose = False
@@ -141,15 +141,6 @@ class MC2000B:
             instr.close()
 
     @staticmethod
-    def _remove_command_echo(command: str, response: str) -> str:
-        """Remove an optional command echo from a device response."""
-        lines = [line.strip() for line in response.replace("\r", "\n").splitlines()]
-        lines = [line for line in lines if line]
-        if lines and lines[0].casefold() == command.casefold():
-            lines.pop(0)
-        return "\n".join(lines)
-
-    @staticmethod
     def _parse_response(response: str) -> str:
         """Validate and return a device response."""
         text = response.strip()
@@ -165,8 +156,7 @@ class MC2000B:
     def _query(self, command: str) -> str:
         if self._instr is None:
             raise RuntimeError(_NOT_CONNECTED)
-        response = self._remove_command_echo(command, self._instr.query(command))
-        return self._parse_response(response)
+        return self._parse_response(self._instr.query(command))
 
     def _write(self, command: str) -> str:
         """Send a command and consume its prompt-terminated acknowledgement."""

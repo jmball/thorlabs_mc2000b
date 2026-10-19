@@ -13,7 +13,7 @@ from thorlabs_mc2000b import MC2000B
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Uses Linux pseudo-terminals")
-def test_serial_backend_consumes_echoes_and_prompts():
+def test_serial_backend_consumes_prompt_terminated_responses():
     import pty
 
     master, slave = pty.openpty()
@@ -39,7 +39,7 @@ def test_serial_backend_consumes_echoes_and_prompts():
                 command = command.decode("ascii")
                 commands.append(command)
                 reply = replies.get(command, "Command error CMD_NOT_DEFINED")
-                os.write(master, f"{command}\r\n{reply}\r\n>".encode("ascii"))
+                os.write(master, f"{reply}\r\n>".encode("ascii"))
 
     worker = threading.Thread(target=emulate, daemon=True)
     worker.start()
