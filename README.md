@@ -54,7 +54,8 @@ uv run python examples/cli.py 'ASRL2::INSTR'
 
 For a configuration walkthrough that selects the supplied MC1F10HP blade,
 uses its INT-OUTER reference at 100 Hz, sets the reference output to INNER and
-the phase to 0°, then runs until Enter or Ctrl-C:
+the phase to 0°, then waits for Enter to start (any other key aborts) and any
+key to stop:
 
 ```sh
 uv run python examples/configure.py 'ASRL2::INSTR'
