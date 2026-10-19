@@ -148,11 +148,6 @@ class MC2000B:
             raise RuntimeError(text)
         return text
 
-    @staticmethod
-    def _validate_identification(response: str) -> None:
-        if "mc2000b" not in response.casefold():
-            raise RuntimeError(f"Unexpected MC2000B identification response: {response!r}")
-
     def _query(self, command: str) -> str:
         if self._instr is None:
             raise RuntimeError(_NOT_CONNECTED)
@@ -171,7 +166,8 @@ class MC2000B:
     def identity(self) -> str:
         """Return the controller model and firmware identification (read-only)."""
         response = self._query("id?")
-        self._validate_identification(response)
+        if "mc2000b" not in response.casefold():
+            raise RuntimeError(f"Unexpected MC2000B identification response: {response!r}")
         return response
 
     def restore_defaults(self) -> str:
