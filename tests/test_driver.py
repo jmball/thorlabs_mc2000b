@@ -68,6 +68,7 @@ def test_connect_sets_documented_serial_framing_and_default_timeout(monkeypatch)
     assert resource.end_input == driver.constants.SerialTermination.termination_char
     assert resource.end_output == driver.constants.SerialTermination.none
     assert resource.commands == ["id?", "verbose=0"]
+    assert device.identity == "MC2000B 2.1"
     device.disconnect()
     assert resource.closed
 
@@ -82,12 +83,21 @@ def test_queries_properties_and_setters_use_documented_commands():
     assert resource.commands == ["freq?", "nharmonic=3"]
 
 
-def test_non_numeric_response_is_returned_as_text():
-    resource = FakeResource("MC2000B 2.1")
+def test_commands_and_identity_are_read_only_properties():
+    resource = FakeResource(responses={
+        "id?": "id?\r\nMC2000B 2.1",
+        "?": "?\r\nCommands: freq?, blade?",
+    })
     device = MC2000B()
     device._instr = resource
 
-    assert device.get_identification() == "MC2000B 2.1"
+    assert device.identity == "MC2000B 2.1"
+    assert device.commands == "Commands: freq?, blade?"
+    assert resource.commands == ["id?", "?"]
+    with pytest.raises(AttributeError):
+        device.identity = "other"
+    with pytest.raises(AttributeError):
+        device.commands = "other"
 
 
 def test_device_error_is_reported_without_driver_context():
@@ -147,6 +157,34 @@ def test_failed_setup_closes_opened_resource(monkeypatch):
         device.connect("ASRL1::INSTR", resource_manager=Manager())
     assert device._instr is None
     assert resource.closed
+
+
+@pytest.mark.parametrize(
+    ("responses", "error"),
+    [
+        ({"id?": "wrong model"}, "Unexpected MC2000B identification response"),
+        ({"id?": "MC2000B 2.1", "verbose=0": "Command error BAD_VERBOSE"}, "Command error BAD_VERBOSE"),
+    ],
+)
+def test_failed_identity_or_verbose_setup_closes_resource_and_stays_disconnected(
+    monkeypatch, responses, error
+):
+    monkeypatch.setattr(driver, "MessageBasedResource", FakeResource)
+    resource = FakeResource(responses=responses)
+    device = MC2000B()
+
+    with pytest.raises(RuntimeError, match=error):
+        device.connect("ASRL1::INSTR", resource_manager=FakeManager(resource))
+
+    assert resource.closed
+    assert device._instr is None
+    with pytest.raises(RuntimeError, match="not connected"):
+        _ = device.frequency
+
+    replacement = FakeResource(responses={"id?": "MC2000B 2.2"})
+    device.connect("ASRL2::INSTR", resource_manager=FakeManager(replacement))
+    assert device.identity == "MC2000B 2.2"
+    device.disconnect()
 
 
 def test_operations_fail_when_disconnected():

@@ -21,7 +21,7 @@ from thorlabs_mc2000b import MC2000B
 
 with MC2000B() as chopper:
     chopper.connect("ASRL2::INSTR")
-    print(chopper.get_identification())
+    print(chopper.identity)
     print(chopper.frequency)
     chopper.frequency = 100
 ```

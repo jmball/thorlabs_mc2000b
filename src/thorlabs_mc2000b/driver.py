@@ -120,19 +120,18 @@ class MC2000B:
                 except pyvisa.errors.VisaIOError as error:
                     if error.error_code != constants.StatusCode.error_timeout:
                         raise
-            self._validate_identification(self._parse_response(
-                self._remove_command_echo("id?", instr.query("id?"))
-            ))
-            self._parse_response(self._remove_command_echo(
-                "verbose=0", instr.query("verbose=0")
-            ))
+            # Route setup through the same exchange and property implementations
+            # used after connection, so echoes and device errors behave alike.
+            self._instr = instr
+            _ = self.identity
+            self.verbose = False
         except BaseException:
+            self._instr = None
             try:
                 instr.close()
             except Exception:
                 _LOGGER.warning("Failed to close resource after connection setup failed", exc_info=True)
             raise
-        self._instr = instr
 
     def disconnect(self) -> None:
         """Close the instrument session; repeated calls are harmless."""
@@ -173,13 +172,17 @@ class MC2000B:
         """Send a command and consume its prompt-terminated acknowledgement."""
         return self._query(command)
 
-    def get_commands(self) -> str:
-        """Return the controller's command list."""
+    @property
+    def commands(self) -> str:
+        """Return the controller's command list (read-only)."""
         return self._query("?")
 
-    def get_identification(self) -> str:
-        """Return the controller model and firmware identification."""
-        return self._query("id?")
+    @property
+    def identity(self) -> str:
+        """Return the controller model and firmware identification (read-only)."""
+        response = self._query("id?")
+        self._validate_identification(response)
+        return response
 
     def restore_defaults(self) -> str:
         """Restore factory defaults and return the acknowledgement."""
@@ -226,6 +229,11 @@ class MC2000B:
         if value not in (0, 1):
             raise RuntimeError(f"Invalid flag response for {command}?: {value!r}")
         return bool(value)
+
+    def _set_flag(self, command: str, value: bool) -> None:
+        if value not in (True, False, 0, 1):
+            raise ValueError(f"{command} must be True, False, 0, or 1")
+        self._set_number(command, int(value))
 
     @property
     def frequency(self) -> float:
@@ -291,9 +299,7 @@ class MC2000B:
 
     @enable.setter
     def enable(self, value: bool) -> None:
-        if value not in (True, False, 0, 1):
-            raise ValueError("enable must be True, False, 0, or 1")
-        self._set_number("enable", int(value))
+        self._set_flag("enable", value)
 
     @property
     def reference(self) -> int:
@@ -343,6 +349,4 @@ class MC2000B:
 
     @verbose.setter
     def verbose(self, value: bool) -> None:
-        if value not in (True, False, 0, 1):
-            raise ValueError("verbose must be True, False, 0, or 1")
-        self._set_number("verbose", int(value))
+        self._set_flag("verbose", value)

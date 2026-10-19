@@ -23,7 +23,7 @@ def main() -> int:
             resource_manager=pyvisa.ResourceManager("@py"),
             timeout=args.timeout,
         )
-        print(chopper.get_identification())
+        print(chopper.identity)
         print(f"Frequency: {chopper.frequency:g} Hz")
     return 0
 
