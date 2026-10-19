@@ -251,15 +251,16 @@ class MC2000B:
 
     @property
     def blade(self) -> int:
-        """Selected blade index (0 to 14; see ``get_blade_string``)."""
+        """Selected blade index (0 to 14; see :attr:`blade_name`)."""
         return self._get_integer("blade")
 
     @blade.setter
     def blade(self, value: int) -> None:
         self._set_number("blade", value, minimum=0, maximum=14, integer=True)
 
-    def get_blade_string(self) -> str:
-        """Return the product name for the selected blade."""
+    @property
+    def blade_name(self) -> str:
+        """Product name for the selected blade (read-only)."""
         index = self.blade
         if not 0 <= index < len(_BLADES):
             raise RuntimeError(f"Invalid blade index returned by MC2000B: {index}")

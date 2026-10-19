@@ -100,6 +100,28 @@ def test_commands_and_identity_are_read_only_properties():
         device.commands = "other"
 
 
+@pytest.mark.parametrize(("index", "name"), [(0, "MC1F2"), (14, "MC2F5360")])
+def test_blade_name_is_derived_from_blade_property(index, name):
+    resource = FakeResource(responses={"blade?": str(index)})
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.blade_name == name
+    assert resource.commands == ["blade?"]
+    with pytest.raises(AttributeError):
+        device.blade_name = "other"
+
+
+def test_blade_name_rejects_invalid_index_returned_by_controller():
+    resource = FakeResource(responses={"blade?": "15"})
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(RuntimeError, match="Invalid blade index returned by MC2000B: 15"):
+        _ = device.blade_name
+    assert resource.commands == ["blade?"]
+
+
 def test_device_error_is_reported_without_driver_context():
     resource = FakeResource(responses={"blade=3": "blade=3\r\nCommand error OUT_OF_RANGE"})
     device = MC2000B()
