@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 
 import pytest
 
@@ -148,15 +149,58 @@ def test_setters_reject_non_finite_values_before_io():
     assert device._instr.commands == []
 
 
-def test_setters_validate_documented_ranges_before_io():
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_float_setter_rejects_non_finite_values_before_io(value):
     device = MC2000B()
     device._instr = FakeResource()
 
-    with pytest.raises(ValueError, match="at most 15"):
-        device.harmonic_multiplier = 16
-    with pytest.raises(ValueError, match="integer"):
-        device.intensity = 2.5
+    with pytest.raises(ValueError, match="finite"):
+        device.phase = value
     assert device._instr.commands == []
+
+
+@pytest.mark.parametrize(("property_name", "value", "message"), [
+    ("phase", -0.1, "at least 0"),
+    ("phase", 360.1, "at most 360"),
+    ("harmonic_multiplier", 0, "at least 1"),
+    ("harmonic_multiplier", 16, "at most 15"),
+])
+def test_setters_validate_ranges_before_io(property_name, value, message):
+    device = MC2000B()
+    device._instr = FakeResource()
+
+    with pytest.raises(ValueError, match=message):
+        setattr(device, property_name, value)
+    assert device._instr.commands == []
+
+
+@pytest.mark.parametrize(("property_name", "value"), [
+    ("blade", 1.5),
+    ("harmonic_multiplier", float("inf")),
+    ("intensity", 2.5),
+])
+def test_integer_setters_reject_fractional_or_non_finite_values_before_io(
+    property_name, value
+):
+    device = MC2000B()
+    device._instr = FakeResource()
+
+    message = "finite" if not math.isfinite(value) else "integer"
+    with pytest.raises(ValueError, match=message):
+        setattr(device, property_name, value)
+    assert device._instr.commands == []
+
+
+def test_numeric_setter_boundaries_are_accepted_with_existing_formatting():
+    resource = FakeResource()
+    device = MC2000B()
+    device._instr = resource
+
+    device.phase = 0
+    device.phase = 360
+    device.blade = 0
+    device.blade = 14
+    assert resource.commands == ["phase=0", "phase=360", "blade=0", "blade=14"]
 
 
 def test_failed_setup_closes_opened_resource(monkeypatch):

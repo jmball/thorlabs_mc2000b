@@ -188,7 +188,7 @@ class MC2000B:
         """Restore factory defaults and return the acknowledgement."""
         return self._write("restore")
 
-    def _get_number(self, command: str) -> float:
+    def _get_float(self, command: str) -> float:
         response = self._query(command + "?")
         try:
             value = float(response)
@@ -198,20 +198,17 @@ class MC2000B:
             raise RuntimeError(f"Non-finite response for {command}?: {response!r}")
         return value
 
-    def _set_number(
+    def _set_float(
         self,
         command: str,
         value: float,
         *,
         minimum: float | None = None,
         maximum: float | None = None,
-        integer: bool = False,
     ) -> None:
         number = float(value)
         if not math.isfinite(number):
             raise ValueError("Value must be finite")
-        if integer and not number.is_integer():
-            raise ValueError(f"{command} must be an integer")
         if minimum is not None and number < minimum:
             raise ValueError(f"{command} must be at least {minimum:g}")
         if maximum is not None and number > maximum:
@@ -219,10 +216,25 @@ class MC2000B:
         self._write(f"{command}={number:g}")
 
     def _get_integer(self, command: str) -> int:
-        value = self._get_number(command)
+        value = self._get_float(command)
         if not value.is_integer():
             raise RuntimeError(f"Invalid integer response for {command}?: {value!r}")
         return int(value)
+
+    def _set_integer(
+        self,
+        command: str,
+        value: int,
+        *,
+        minimum: int | None = None,
+        maximum: int | None = None,
+    ) -> None:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Value must be finite")
+        if not number.is_integer():
+            raise ValueError(f"{command} must be an integer")
+        self._set_float(command, number, minimum=minimum, maximum=maximum)
 
     def _get_flag(self, command: str) -> bool:
         value = self._get_integer(command)
@@ -233,21 +245,21 @@ class MC2000B:
     def _set_flag(self, command: str, value: bool) -> None:
         if value not in (True, False, 0, 1):
             raise ValueError(f"{command} must be True, False, 0, or 1")
-        self._set_number(command, int(value))
+        self._set_integer(command, int(value))
 
     @property
     def frequency(self) -> float:
         """Internal reference frequency, in Hz."""
-        return self._get_number("freq")
+        return self._get_float("freq")
 
     @frequency.setter
     def frequency(self, value: float) -> None:
-        self._set_number("freq", value)
+        self._set_float("freq", value)
 
     @property
     def reference_output_frequency(self) -> float:
         """Selected reference output frequency, in Hz (read-only)."""
-        return self._get_number("refoutfreq")
+        return self._get_float("refoutfreq")
 
     @property
     def blade(self) -> int:
@@ -256,7 +268,7 @@ class MC2000B:
 
     @blade.setter
     def blade(self, value: int) -> None:
-        self._set_number("blade", value, minimum=0, maximum=14, integer=True)
+        self._set_integer("blade", value, minimum=0, maximum=14)
 
     @property
     def blade_name(self) -> str:
@@ -273,7 +285,7 @@ class MC2000B:
 
     @harmonic_multiplier.setter
     def harmonic_multiplier(self, value: int) -> None:
-        self._set_number("nharmonic", value, minimum=1, maximum=15, integer=True)
+        self._set_integer("nharmonic", value, minimum=1, maximum=15)
 
     @property
     def harmonic_divider(self) -> int:
@@ -282,16 +294,16 @@ class MC2000B:
 
     @harmonic_divider.setter
     def harmonic_divider(self, value: int) -> None:
-        self._set_number("dharmonic", value, minimum=1, maximum=15, integer=True)
+        self._set_integer("dharmonic", value, minimum=1, maximum=15)
 
     @property
     def phase(self) -> float:
         """Phase adjustment, in degrees (0 to 360)."""
-        return self._get_number("phase")
+        return self._get_float("phase")
 
     @phase.setter
     def phase(self, value: float) -> None:
-        self._set_number("phase", value, minimum=0, maximum=360)
+        self._set_float("phase", value, minimum=0, maximum=360)
 
     @property
     def enable(self) -> bool:
@@ -309,7 +321,7 @@ class MC2000B:
 
     @reference.setter
     def reference(self, value: int) -> None:
-        self._set_number("ref", value, minimum=0, maximum=3, integer=True)
+        self._set_integer("ref", value, minimum=0, maximum=3)
 
     @property
     def reference_output(self) -> int:
@@ -318,16 +330,16 @@ class MC2000B:
 
     @reference_output.setter
     def reference_output(self, value: int) -> None:
-        self._set_number("output", value, minimum=0, maximum=4, integer=True)
+        self._set_integer("output", value, minimum=0, maximum=4)
 
     @property
     def on_cycle(self) -> float:
         """Output on-cycle percentage (1 to 50)."""
-        return self._get_number("oncycle")
+        return self._get_float("oncycle")
 
     @on_cycle.setter
     def on_cycle(self, value: float) -> None:
-        self._set_number("oncycle", value, minimum=1, maximum=50)
+        self._set_float("oncycle", value, minimum=1, maximum=50)
 
     @property
     def intensity(self) -> int:
@@ -336,12 +348,12 @@ class MC2000B:
 
     @intensity.setter
     def intensity(self, value: int) -> None:
-        self._set_number("intensity", value, minimum=1, maximum=10, integer=True)
+        self._set_integer("intensity", value, minimum=1, maximum=10)
 
     @property
     def input_frequency(self) -> float:
         """Current external reference frequency, in Hz (read-only)."""
-        return self._get_number("input")
+        return self._get_float("input")
 
     @property
     def verbose(self) -> bool:
