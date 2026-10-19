@@ -2,7 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from .driver import MC2000B
+from .mc2000b import MC2000B
 
 try:
     __version__ = version("thorlabs_mc2000b")
