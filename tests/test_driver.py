@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import inspect
+
+import pytest
+
+from thorlabs_mc2000b import MC2000B
+from thorlabs_mc2000b import driver
+
+
+class FakeResource:
+    def __init__(self, response: str = "", responses: dict[str, str] | None = None):
+        self.response = response
+        self.responses = responses or {}
+        self.commands: list[str] = []
+        self.closed = False
+
+    def query(self, command: str) -> str:
+        self.commands.append(command)
+        return self.responses.get(command, self.response)
+
+    def read(self) -> str:
+        return ">"
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeSerial(FakeResource):
+    pass
+
+
+class FakeManager:
+    def __init__(self, resource):
+        self.resource = resource
+        self.opened = None
+
+    def open_resource(self, name, **kwargs):
+        self.opened = (name, kwargs)
+        return self.resource
+
+
+def test_connect_signature_matches_reference_driver():
+    assert str(inspect.signature(MC2000B.connect)) == (
+        "(self, resource_name: 'str', *, resource_manager: 'pyvisa.ResourceManager | None' = None, "
+        "**resource_kwargs: 'Any') -> 'None'"
+    )
+
+
+def test_connect_sets_documented_serial_framing_and_default_timeout(monkeypatch):
+    monkeypatch.setattr(driver, "MessageBasedResource", FakeResource)
+    monkeypatch.setattr(driver, "SerialInstrument", FakeSerial)
+    resource = FakeSerial(responses={"id?": "MC2000B 2.1", "verbose=0": ""})
+    manager = FakeManager(resource)
+    device = MC2000B()
+
+    device.connect("ASRL4::INSTR", resource_manager=manager)
+
+    assert manager.opened == ("ASRL4::INSTR", {"timeout": 2000})
+    assert resource.encoding == "ASCII"
+    assert resource.write_termination == "\r"
+    assert resource.read_termination == ">"
+    assert resource.baud_rate == 115200
+    assert resource.data_bits == 8
+    assert resource.parity == driver.constants.Parity.none
+    assert resource.stop_bits == driver.constants.StopBits.one
+    assert resource.flow_control == driver.constants.ControlFlow.none
+    assert resource.end_input == driver.constants.SerialTermination.termination_char
+    assert resource.end_output == driver.constants.SerialTermination.none
+    assert resource.commands == ["id?", "verbose=0"]
+    device.disconnect()
+    assert resource.closed
+
+
+def test_queries_properties_and_setters_use_documented_commands():
+    resource = FakeResource(responses={"freq?": "freq?\r\n125.5", "nharmonic=3": "nharmonic=3\r\n"})
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.frequency == 125.5
+    device.harmonic_multiplier = 3
+    assert resource.commands == ["freq?", "nharmonic=3"]
+
+
+def test_non_numeric_response_is_returned_as_text():
+    resource = FakeResource("MC2000B 2.1")
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.get_identification() == "MC2000B 2.1"
+
+
+def test_rejected_device_command_is_reported():
+    resource = FakeResource(responses={"blade=3": "blade=3\r\nCommand error OUT_OF_RANGE"})
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(RuntimeError, match="rejected"):
+        device.blade = 3
+
+
+def test_setters_reject_non_finite_values_before_io():
+    device = MC2000B()
+    device._instr = FakeResource()
+
+    with pytest.raises(ValueError, match="finite"):
+        device.frequency = float("nan")
+    assert device._instr.commands == []
+
+
+def test_setters_validate_documented_ranges_before_io():
+    device = MC2000B()
+    device._instr = FakeResource()
+
+    with pytest.raises(ValueError, match="at most 15"):
+        device.harmonic_multiplier = 16
+    with pytest.raises(ValueError, match="integer"):
+        device.intensity = 2.5
+    assert device._instr.commands == []
+
+
+def test_failed_setup_closes_opened_resource(monkeypatch):
+    class InvalidResource:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    resource = InvalidResource()
+    monkeypatch.setattr(driver, "MessageBasedResource", FakeResource)
+
+    class Manager:
+        def open_resource(self, name, **kwargs):
+            return resource
+
+    device = MC2000B()
+    with pytest.raises(TypeError, match="message-based"):
+        device.connect("ASRL1::INSTR", resource_manager=Manager())
+    assert device._instr is None
+    assert resource.closed
+
+
+def test_operations_fail_when_disconnected():
+    with pytest.raises(RuntimeError, match="not connected"):
+        _ = MC2000B().frequency

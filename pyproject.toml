@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thorlabs_mc2000b"
+version = "0.1.0"
+description = "Python control library for the Thorlabs MC2000B optical chopper"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+classifiers = ["Operating System :: OS Independent", "Programming Language :: Python :: 3"]
+dependencies = ["pyvisa", "pyvisa-py[serial]"]
+
+[project.urls]
+Homepage = "https://github.com/jmball/thorlabs_mc2000b"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
