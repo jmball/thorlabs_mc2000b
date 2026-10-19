@@ -31,8 +31,7 @@ example, `frequency` queries `freq?` and setting it sends `freq=<value>`. The
 API and device limits are documented in the driver docstrings and the Thorlabs
 manual.
 
-`connect(self, resource_name, *, resource_manager=None, **resource_kwargs)`
-matches the instrument driver in [acton_sp2150](https://github.com/jmball/acton_sp2150).
+Connect with `connect(self, resource_name, *, resource_manager=None, **resource_kwargs)`.
 Pass `resource_manager=pyvisa.ResourceManager("@py")` to select the included
 Python VISA backend explicitly. Resource options such as `timeout` (milliseconds)
 are forwarded to PyVISA; serial framing is managed by the driver.

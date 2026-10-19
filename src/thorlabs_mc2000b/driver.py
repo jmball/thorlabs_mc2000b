@@ -78,8 +78,7 @@ class MC2000B:
     ) -> None:
         """Open a serial VISA resource and configure the MC2000B protocol.
 
-        This signature matches the reference Acton SP-2150 driver. Device
-        settings are fixed at 115200 baud, 8 data bits, no parity, one stop
+        Device settings are fixed at 115200 baud, 8 data bits, no parity, one stop
         bit, no flow control, ASCII, CR writes, and ``>`` response framing.
 
         Parameters

@@ -40,7 +40,7 @@ class FakeManager:
         return self.resource
 
 
-def test_connect_signature_matches_reference_driver():
+def test_connect_signature():
     assert str(inspect.signature(MC2000B.connect)) == (
         "(self, resource_name: 'str', *, resource_manager: 'pyvisa.ResourceManager | None' = None, "
         "**resource_kwargs: 'Any') -> 'None'"
