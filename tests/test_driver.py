@@ -5,8 +5,7 @@ import math
 
 import pytest
 
-from thorlabs_mc2000b import MC2000B
-from thorlabs_mc2000b import mc2000b
+from thorlabs_mc2000b import MC2000B, mc2000b
 
 
 class FakeResource:
@@ -85,11 +84,13 @@ def test_queries_properties_and_setters_use_documented_commands():
 
 
 def test_numeric_getters_use_native_float_and_integer_conversion():
-    resource = FakeResource(responses={
-        "freq?": "125.5",
-        "blade?": "3",
-        "enable?": "2",
-    })
+    resource = FakeResource(
+        responses={
+            "freq?": "125.5",
+            "blade?": "3",
+            "enable?": "2",
+        }
+    )
     device = MC2000B()
     device._instr = resource
 
@@ -99,10 +100,13 @@ def test_numeric_getters_use_native_float_and_integer_conversion():
     assert resource.commands == ["freq?", "blade?", "enable?"]
 
 
-@pytest.mark.parametrize(("command", "property_name"), [
-    ("freq?", "frequency"),
-    ("blade?", "blade"),
-])
+@pytest.mark.parametrize(
+    ("command", "property_name"),
+    [
+        ("freq?", "frequency"),
+        ("blade?", "blade"),
+    ],
+)
 def test_nonnumeric_getter_responses_raise_native_value_error(command, property_name):
     device = MC2000B()
     device._instr = FakeResource(responses={command: "not a number"})
@@ -120,10 +124,12 @@ def test_numeric_getter_still_reports_instrument_errors():
 
 
 def test_commands_and_identity_are_read_only_properties():
-    resource = FakeResource(responses={
-        "id?": "MC2000B 2.1",
-        "?": "Commands: freq?, blade?",
-    })
+    resource = FakeResource(
+        responses={
+            "id?": "MC2000B 2.1",
+            "?": "Commands: freq?, blade?",
+        }
+    )
     device = MC2000B()
     device._instr = resource
 
@@ -153,7 +159,9 @@ def test_blade_name_rejects_invalid_index_returned_by_controller():
     device = MC2000B()
     device._instr = resource
 
-    with pytest.raises(RuntimeError, match="Invalid blade index returned by MC2000B: 15"):
+    with pytest.raises(
+        RuntimeError, match="Invalid blade index returned by MC2000B: 15"
+    ):
         _ = device.blade_name
     assert resource.commands == ["blade?"]
 
@@ -177,7 +185,9 @@ def test_fractional_integer_response_uses_native_int_error():
 
 
 def test_parse_response_takes_only_response_and_preserves_error_lines():
-    assert str(inspect.signature(MC2000B._parse_response)) == "(response: 'str') -> 'str'"
+    assert (
+        str(inspect.signature(MC2000B._parse_response)) == "(response: 'str') -> 'str'"
+    )
     with pytest.raises(RuntimeError) as error:
         MC2000B._parse_response("Command error\nOUT_OF_RANGE")
     assert str(error.value) == "Command error\nOUT_OF_RANGE"
@@ -202,12 +212,15 @@ def test_float_setter_rejects_non_finite_values_before_io(value):
     assert device._instr.commands == []
 
 
-@pytest.mark.parametrize(("property_name", "value", "message"), [
-    ("phase", -0.1, "at least 0"),
-    ("phase", 360.1, "at most 360"),
-    ("harmonic_multiplier", 0, "at least 1"),
-    ("harmonic_multiplier", 16, "at most 15"),
-])
+@pytest.mark.parametrize(
+    ("property_name", "value", "message"),
+    [
+        ("phase", -0.1, "at least 0"),
+        ("phase", 360.1, "at most 360"),
+        ("harmonic_multiplier", 0, "at least 1"),
+        ("harmonic_multiplier", 16, "at most 15"),
+    ],
+)
 def test_setters_validate_ranges_before_io(property_name, value, message):
     device = MC2000B()
     device._instr = FakeResource()
@@ -217,11 +230,14 @@ def test_setters_validate_ranges_before_io(property_name, value, message):
     assert device._instr.commands == []
 
 
-@pytest.mark.parametrize(("property_name", "value"), [
-    ("blade", 1.5),
-    ("harmonic_multiplier", float("inf")),
-    ("intensity", 2.5),
-])
+@pytest.mark.parametrize(
+    ("property_name", "value"),
+    [
+        ("blade", 1.5),
+        ("harmonic_multiplier", float("inf")),
+        ("intensity", 2.5),
+    ],
+)
 def test_integer_setters_reject_fractional_or_non_finite_values_before_io(
     property_name, value
 ):
@@ -272,7 +288,10 @@ def test_failed_setup_closes_opened_resource(monkeypatch):
     ("responses", "error"),
     [
         ({"id?": "wrong model"}, "Unexpected MC2000B identification response"),
-        ({"id?": "MC2000B 2.1", "verbose=0": "Command error BAD_VERBOSE"}, "Command error BAD_VERBOSE"),
+        (
+            {"id?": "MC2000B 2.1", "verbose=0": "Command error BAD_VERBOSE"},
+            "Command error BAD_VERBOSE",
+        ),
     ],
 )
 def test_failed_identity_or_verbose_setup_closes_resource_and_stays_disconnected(

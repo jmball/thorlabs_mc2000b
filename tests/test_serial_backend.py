@@ -6,8 +6,8 @@ import sys
 import threading
 from contextlib import closing
 
-import pyvisa
 import pytest
+import pyvisa
 
 from thorlabs_mc2000b import MC2000B
 
@@ -44,16 +44,15 @@ def test_serial_backend_consumes_prompt_terminated_responses():
     worker = threading.Thread(target=emulate, daemon=True)
     worker.start()
     try:
-        with closing(pyvisa.ResourceManager("@py")) as manager:
-            with MC2000B() as device:
-                device.connect(
-                    f"ASRL{os.ttyname(slave)}::INSTR",
-                    resource_manager=manager,
-                    timeout=300,
-                )
-                assert device.frequency == 125.5
-                device.frequency = 200
-                assert device.enable is False
+        with closing(pyvisa.ResourceManager("@py")) as manager, MC2000B() as device:
+            device.connect(
+                f"ASRL{os.ttyname(slave)}::INSTR",
+                resource_manager=manager,
+                timeout=300,
+            )
+            assert device.frequency == 125.5
+            device.frequency = 200
+            assert device.enable is False
         assert commands == ["id?", "verbose=0", "freq?", "freq=200", "enable?"]
     finally:
         stopped.set()

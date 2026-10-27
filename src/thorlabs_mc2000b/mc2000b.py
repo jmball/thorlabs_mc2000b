@@ -18,15 +18,37 @@ WRITE_TERMINATION: Final[str] = "\r"
 READ_TERMINATION: Final[str] = ">"
 DEFAULT_TIMEOUT_MS: Final[int] = 2000
 _NOT_CONNECTED: Final[str] = "Instrument is not connected"
-_FIXED_OPTIONS = frozenset({
-    "read_termination", "write_termination", "encoding", "baud_rate",
-    "data_bits", "parity", "stop_bits", "flow_control", "end_input",
-    "end_output", "resource_pyclass",
-})
+_FIXED_OPTIONS = frozenset(
+    {
+        "read_termination",
+        "write_termination",
+        "encoding",
+        "baud_rate",
+        "data_bits",
+        "parity",
+        "stop_bits",
+        "flow_control",
+        "end_input",
+        "end_output",
+        "resource_pyclass",
+    }
+)
 _BLADES: Final[tuple[str, ...]] = (
-    "MC1F2", "MC1F10", "MC1F15", "MC1F30", "MC1F60", "MC1F100",
-    "MC1F10HP", "MC1F2P10", "MC1F6P10", "MC1F10A", "MC2F330",
-    "MC2F47", "MC2F57B", "MC2F860", "MC2F5360",
+    "MC1F2",
+    "MC1F10",
+    "MC1F15",
+    "MC1F30",
+    "MC1F60",
+    "MC1F100",
+    "MC1F10HP",
+    "MC1F2P10",
+    "MC1F6P10",
+    "MC1F10A",
+    "MC2F330",
+    "MC2F47",
+    "MC2F57B",
+    "MC2F860",
+    "MC2F5360",
 )
 
 
@@ -67,7 +89,9 @@ class MC2000B:
         except Exception:
             if exc_type is None:
                 raise
-            _LOGGER.warning("Failed to disconnect during exception cleanup", exc_info=True)
+            _LOGGER.warning(
+                "Failed to disconnect during exception cleanup", exc_info=True
+            )
 
     def connect(
         self,
@@ -130,7 +154,10 @@ class MC2000B:
             try:
                 instr.close()
             except Exception:
-                _LOGGER.warning("Failed to close resource after connection setup failed", exc_info=True)
+                _LOGGER.warning(
+                    "Failed to close resource after connection setup failed",
+                    exc_info=True,
+                )
             raise
 
     def disconnect(self) -> None:
@@ -167,7 +194,9 @@ class MC2000B:
         """Return the controller model and firmware identification (read-only)."""
         response = self._query("id?")
         if "mc2000b" not in response.casefold():
-            raise RuntimeError(f"Unexpected MC2000B identification response: {response!r}")
+            raise RuntimeError(
+                f"Unexpected MC2000B identification response: {response!r}"
+            )
         return response
 
     def restore_defaults(self) -> str:

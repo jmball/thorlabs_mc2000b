@@ -10,7 +10,7 @@ uv venv
 uv pip install .
 ```
 
-For development, install the project and its test dependency with
+For development, install the project and its development tools with
 `uv sync --dev`.
 
 ## Usage
@@ -52,6 +52,14 @@ Run the tests without connecting hardware:
 
 ```sh
 uv run pytest
+```
+
+Run the project quality checks with:
+
+```sh
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
 ```
 
 See [LICENSE](LICENSE) for license terms.

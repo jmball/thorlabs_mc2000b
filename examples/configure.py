@@ -25,7 +25,9 @@ def main() -> int:
 
     manager = pyvisa.ResourceManager("@py")
     with MC2000B() as chopper:
-        chopper.connect(args.resource_name, resource_manager=manager, timeout=args.timeout)
+        chopper.connect(
+            args.resource_name, resource_manager=manager, timeout=args.timeout
+        )
         try:
             print(f"Connected to {chopper.identity}")
             chopper.enable = False
@@ -42,11 +44,15 @@ def main() -> int:
             print(f"Reference mode: {chopper.reference} (0 = INT-OUTER)")
             print(f"Reference output mode: {chopper.reference_output} (2 = INNER)")
             print(f"Frequency: {chopper.frequency:g} Hz")
-            print(f"Reference output frequency: {chopper.reference_output_frequency:g} Hz")
+            print(
+                f"Reference output frequency: {chopper.reference_output_frequency:g} Hz"
+            )
             print(f"Phase: {chopper.phase:g} degrees")
 
             try:
-                response = input("Press Enter to start the chopper. Press Ctrl+C to abort.")
+                response = input(
+                    "Press Enter to start the chopper. Press Ctrl+C to abort."
+                )
             except EOFError:
                 print("\nNo input received; chopper remains disabled.")
                 return 1
