@@ -5,7 +5,13 @@ import math
 
 import pytest
 
-from thorlabs_mc2000b import MC2000B, mc2000b
+from thorlabs_mc2000b import (
+    MC2000B,
+    Blade,
+    ReferenceInputMode,
+    ReferenceOutputMode,
+    mc2000b,
+)
 
 
 class FakeResource:
@@ -95,7 +101,7 @@ def test_numeric_getters_use_native_float_and_integer_conversion():
     device._instr = resource
 
     assert device.frequency == 125.5
-    assert device.blade == 3
+    assert device.blade is Blade.MC1F30
     assert device.enable is True
     assert resource.commands == ["freq?", "blade?", "enable?"]
 
@@ -260,6 +266,194 @@ def test_numeric_setter_boundaries_are_accepted_with_existing_formatting():
     device.blade = 0
     device.blade = 14
     assert resource.commands == ["phase=0", "phase=360", "blade=0", "blade=14"]
+
+
+def test_blade_enum_and_geometry_match_documented_indices_and_tracks():
+    assert [blade.value for blade in Blade] == list(range(15))
+    assert Blade.MC1F2.geometry.inner_slots == 2
+    assert Blade.MC1F2.geometry.outer_slots == 100
+    assert Blade.MC1F10HP.geometry.inner_slots == 10
+    assert Blade.MC1F10HP.geometry.outer_slots == 100
+    assert Blade.MC2F5360.geometry.inner_slots == 53
+    assert Blade.MC2F5360.geometry.outer_slots == 60
+    assert Blade.MC1F10.geometry.slots == 10
+    assert Blade.MC1F2P10.geometry == mc2000b.BladeGeometry()
+
+
+@pytest.mark.parametrize(
+    ("blade", "inner", "outer", "slots"),
+    [
+        (Blade.MC1F2, 2, 100, None),
+        (Blade.MC1F10, None, None, 10),
+        (Blade.MC1F15, None, None, 15),
+        (Blade.MC1F30, None, None, 30),
+        (Blade.MC1F60, None, None, 60),
+        (Blade.MC1F100, None, None, 100),
+        (Blade.MC1F10HP, 10, 100, None),
+        (Blade.MC1F2P10, None, None, None),
+        (Blade.MC1F6P10, None, None, 6),
+        (Blade.MC1F10A, None, None, 10),
+        (Blade.MC2F330, 3, 30, None),
+        (Blade.MC2F47, 4, 7, None),
+        (Blade.MC2F57B, 5, 7, None),
+        (Blade.MC2F860, 8, 60, None),
+        (Blade.MC2F5360, 53, 60, None),
+    ],
+)
+def test_documented_geometry_for_every_blade(blade, inner, outer, slots):
+    geometry = blade.geometry
+    assert (geometry.inner_slots, geometry.outer_slots, geometry.slots) == (
+        inner,
+        outer,
+        slots,
+    )
+
+
+def test_blade_specific_named_modes_map_to_wire_indices():
+    resource = FakeResource(
+        responses={
+            "blade?": "6",
+            "ref?": "3",
+            "output?": "2",
+        }
+    )
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.available_reference_input_modes == (
+        ReferenceInputMode.INTERNAL_OUTER,
+        ReferenceInputMode.INTERNAL_INNER,
+        ReferenceInputMode.EXTERNAL_OUTER,
+        ReferenceInputMode.EXTERNAL_INNER,
+    )
+    assert device.reference_input_mode is ReferenceInputMode.EXTERNAL_INNER
+    assert device.reference_output_mode is ReferenceOutputMode.INNER
+    assert resource.commands == ["blade?", "blade?", "ref?", "blade?", "output?"]
+
+    resource.commands.clear()
+    device.reference_input_mode = ReferenceInputMode.INTERNAL_INNER
+    device.reference_output_mode = ReferenceOutputMode.OUTER
+    assert resource.commands == ["blade?", "ref=1", "blade?", "output=1"]
+
+
+def test_single_blade_named_reference_modes_use_blade_specific_choices():
+    resource = FakeResource(responses={"blade?": "1", "ref?": "1", "output?": "1"})
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.available_reference_input_modes == (
+        ReferenceInputMode.INTERNAL,
+        ReferenceInputMode.EXTERNAL,
+    )
+    assert device.available_reference_output_modes == (
+        ReferenceOutputMode.TARGET,
+        ReferenceOutputMode.ACTUAL,
+    )
+    assert device.reference_input_mode is ReferenceInputMode.EXTERNAL
+    assert device.reference_output_mode is ReferenceOutputMode.ACTUAL
+
+
+def test_dual_blade_sum_and_difference_modes_round_trip_to_wire_indices():
+    resource = FakeResource(responses={"blade?": "10", "output?": "4"})
+    device = MC2000B()
+    device._instr = resource
+
+    device.reference_output_mode = ReferenceOutputMode.SUM
+    device.reference_output_mode = ReferenceOutputMode.DIFFERENCE
+    assert resource.commands == ["blade?", "output=3", "blade?", "output=4"]
+
+    resource.commands.clear()
+    assert device.reference_output_mode is ReferenceOutputMode.DIFFERENCE
+    assert resource.commands == ["blade?", "output?"]
+
+
+def test_unavailable_output_mode_is_rejected_without_setting_io():
+    resource = FakeResource(responses={"blade?": "10"})
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(ValueError, match="ACTUAL is not available"):
+        device.reference_output_mode = ReferenceOutputMode.ACTUAL
+    assert resource.commands == ["blade?"]
+
+
+@pytest.mark.parametrize(
+    ("blade", "input_modes", "output_modes"),
+    [
+        (Blade.MC1F2, "precision", "precision"),
+        (Blade.MC1F10, "single", "single"),
+        (Blade.MC1F15, "single", "single"),
+        (Blade.MC1F30, "single", "single"),
+        (Blade.MC1F60, "single", "single"),
+        (Blade.MC1F100, "single", "single"),
+        (Blade.MC1F10HP, "precision", "precision"),
+        (Blade.MC1F2P10, "precision", "precision"),
+        (Blade.MC1F6P10, "single", "single"),
+        (Blade.MC1F10A, "single", "single"),
+        (Blade.MC2F330, "single", "dual"),
+        (Blade.MC2F47, "single", "dual"),
+        (Blade.MC2F57B, "single", "dual"),
+        (Blade.MC2F860, "single", "dual"),
+        (Blade.MC2F5360, "single", "dual"),
+    ],
+)
+def test_available_reference_modes_for_every_blade(blade, input_modes, output_modes):
+    expected_input = {
+        "single": (ReferenceInputMode.INTERNAL, ReferenceInputMode.EXTERNAL),
+        "precision": (
+            ReferenceInputMode.INTERNAL_OUTER,
+            ReferenceInputMode.INTERNAL_INNER,
+            ReferenceInputMode.EXTERNAL_OUTER,
+            ReferenceInputMode.EXTERNAL_INNER,
+        ),
+    }[input_modes]
+    expected_output = {
+        "single": (ReferenceOutputMode.TARGET, ReferenceOutputMode.ACTUAL),
+        "precision": (
+            ReferenceOutputMode.TARGET,
+            ReferenceOutputMode.OUTER,
+            ReferenceOutputMode.INNER,
+        ),
+        "dual": (
+            ReferenceOutputMode.TARGET,
+            ReferenceOutputMode.OUTER,
+            ReferenceOutputMode.INNER,
+            ReferenceOutputMode.SUM,
+            ReferenceOutputMode.DIFFERENCE,
+        ),
+    }[output_modes]
+    assert blade.reference_input_modes == expected_input
+    assert blade.reference_output_modes == expected_output
+
+
+@pytest.mark.parametrize(
+    ("property_name", "response", "error_message"),
+    [
+        ("reference_input_mode", "-1", "reference input index -1"),
+        ("reference_output_mode", "-1", "reference output index -1"),
+    ],
+)
+def test_semantic_mode_getters_reject_negative_wire_indices(
+    property_name, response, error_message
+):
+    resource = FakeResource(
+        responses={"blade?": "1", "ref?": response, "output?": response}
+    )
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(RuntimeError, match=error_message):
+        getattr(device, property_name)
+
+
+def test_unavailable_semantic_mode_is_rejected_without_setting_io():
+    resource = FakeResource(responses={"blade?": "1"})
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(ValueError, match="INTERNAL_INNER is not available"):
+        device.reference_input_mode = ReferenceInputMode.INTERNAL_INNER
+    assert resource.commands == ["blade?"]
 
 
 def test_failed_setup_closes_opened_resource(monkeypatch):

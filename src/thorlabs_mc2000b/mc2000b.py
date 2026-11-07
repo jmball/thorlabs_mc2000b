@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import math
 import warnings
+from dataclasses import dataclass
+from enum import Enum, IntEnum
 from types import TracebackType
 from typing import Any, Final
 
@@ -33,23 +35,134 @@ _FIXED_OPTIONS = frozenset(
         "resource_pyclass",
     }
 )
-_BLADES: Final[tuple[str, ...]] = (
-    "MC1F2",
-    "MC1F10",
-    "MC1F15",
-    "MC1F30",
-    "MC1F60",
-    "MC1F100",
-    "MC1F10HP",
-    "MC1F2P10",
-    "MC1F6P10",
-    "MC1F10A",
-    "MC2F330",
-    "MC2F47",
-    "MC2F57B",
-    "MC2F860",
-    "MC2F5360",
-)
+
+
+class Blade(IntEnum):
+    """MC2000B blade choices, with values matching the ``blade`` wire index."""
+
+    MC1F2 = 0
+    MC1F10 = 1
+    MC1F15 = 2
+    MC1F30 = 3
+    MC1F60 = 4
+    MC1F100 = 5
+    MC1F10HP = 6
+    MC1F2P10 = 7
+    MC1F6P10 = 8
+    MC1F10A = 9
+    MC2F330 = 10
+    MC2F47 = 11
+    MC2F57B = 12
+    MC2F860 = 13
+    MC2F5360 = 14
+
+    @property
+    def geometry(self) -> BladeGeometry:
+        """Documented chopping apertures; unknown counts are ``None``."""
+        return _BLADE_GEOMETRY[self]
+
+    @property
+    def reference_input_modes(self) -> tuple[ReferenceInputMode, ...]:
+        """Reference input choices supported by this blade."""
+        return _REFERENCE_INPUT_CHOICES[self]
+
+    @property
+    def reference_output_modes(self) -> tuple[ReferenceOutputMode, ...]:
+        """Reference output choices supported by this blade."""
+        return _REFERENCE_OUTPUT_CHOICES[self]
+
+
+class ReferenceInputMode(str, Enum):
+    """Semantic reference input choices (wire indices depend on the blade)."""
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+    INTERNAL_OUTER = "internal_outer"
+    INTERNAL_INNER = "internal_inner"
+    EXTERNAL_OUTER = "external_outer"
+    EXTERNAL_INNER = "external_inner"
+
+
+class ReferenceOutputMode(str, Enum):
+    """Semantic reference output choices (wire indices depend on the blade)."""
+
+    TARGET = "target"
+    ACTUAL = "actual"
+    OUTER = "outer"
+    INNER = "inner"
+    SUM = "sum"
+    DIFFERENCE = "difference"
+
+
+@dataclass(frozen=True)
+class BladeGeometry:
+    """Documented aperture counts from manual chapters 3, 6, and 12.
+
+    ``outer_slots`` can describe a high-precision reference rim (MC1F2 and
+    MC1F10HP) or the outer chopping track on a dual-frequency blade. The
+    manual gives conflicting aperture counts for MC1F2P10, so its counts are
+    unknown.
+    """
+
+    slots: int | None = None
+    outer_slots: int | None = None
+    inner_slots: int | None = None
+
+
+_BLADE_GEOMETRY: Final[dict[Blade, BladeGeometry]] = {
+    Blade.MC1F2: BladeGeometry(outer_slots=100, inner_slots=2),
+    Blade.MC1F10: BladeGeometry(slots=10),
+    Blade.MC1F15: BladeGeometry(slots=15),
+    Blade.MC1F30: BladeGeometry(slots=30),
+    Blade.MC1F60: BladeGeometry(slots=60),
+    Blade.MC1F100: BladeGeometry(slots=100),
+    Blade.MC1F10HP: BladeGeometry(outer_slots=100, inner_slots=10),
+    # The manual conflicts on MC1F2P10's aperture count, so leave it unknown.
+    Blade.MC1F2P10: BladeGeometry(),
+    Blade.MC1F6P10: BladeGeometry(slots=6),
+    Blade.MC1F10A: BladeGeometry(slots=10),
+    Blade.MC2F330: BladeGeometry(outer_slots=30, inner_slots=3),
+    Blade.MC2F47: BladeGeometry(outer_slots=7, inner_slots=4),
+    Blade.MC2F57B: BladeGeometry(outer_slots=7, inner_slots=5),
+    Blade.MC2F860: BladeGeometry(outer_slots=60, inner_slots=8),
+    Blade.MC2F5360: BladeGeometry(outer_slots=60, inner_slots=53),
+}
+
+_REFERENCE_INPUT_CHOICES: Final[dict[Blade, tuple[ReferenceInputMode, ...]]] = {
+    blade: (
+        (
+            ReferenceInputMode.INTERNAL_OUTER,
+            ReferenceInputMode.INTERNAL_INNER,
+            ReferenceInputMode.EXTERNAL_OUTER,
+            ReferenceInputMode.EXTERNAL_INNER,
+        )
+        if blade in (Blade.MC1F2, Blade.MC1F10HP, Blade.MC1F2P10)
+        else (ReferenceInputMode.INTERNAL, ReferenceInputMode.EXTERNAL)
+    )
+    for blade in Blade
+}
+_REFERENCE_OUTPUT_CHOICES: Final[dict[Blade, tuple[ReferenceOutputMode, ...]]] = {
+    blade: (
+        (
+            ReferenceOutputMode.TARGET,
+            ReferenceOutputMode.OUTER,
+            ReferenceOutputMode.INNER,
+        )
+        if blade in (Blade.MC1F2, Blade.MC1F10HP, Blade.MC1F2P10)
+        else (
+            (
+                ReferenceOutputMode.TARGET,
+                ReferenceOutputMode.OUTER,
+                ReferenceOutputMode.INNER,
+                ReferenceOutputMode.SUM,
+                ReferenceOutputMode.DIFFERENCE,
+            )
+            if blade.value >= Blade.MC2F330
+            else (ReferenceOutputMode.TARGET, ReferenceOutputMode.ACTUAL)
+        )
+    )
+    for blade in Blade
+}
 
 
 def _discard_fixed_options(options: dict[str, Any]) -> None:
@@ -264,21 +377,24 @@ class MC2000B:
         return self._get_float("refoutfreq")
 
     @property
-    def blade(self) -> int:
-        """Selected blade index (0 to 14; see :attr:`blade_name`)."""
-        return self._get_integer("blade")
+    def blade(self) -> Blade:
+        """Selected int-compatible Blade enum (wire index 0 to 14)."""
+        index = self._get_integer("blade")
+        try:
+            return Blade(index)
+        except ValueError as error:
+            raise RuntimeError(
+                f"Invalid blade index returned by MC2000B: {index}"
+            ) from error
 
     @blade.setter
-    def blade(self, value: int) -> None:
+    def blade(self, value: Blade | int) -> None:
         self._set_integer("blade", value, minimum=0, maximum=14)
 
     @property
     def blade_name(self) -> str:
         """Product name for the selected blade (read-only)."""
-        index = self.blade
-        if not 0 <= index < len(_BLADES):
-            raise RuntimeError(f"Invalid blade index returned by MC2000B: {index}")
-        return _BLADES[index]
+        return self.blade.name
 
     @property
     def harmonic_multiplier(self) -> int:
@@ -326,6 +442,36 @@ class MC2000B:
         self._set_integer("ref", value, minimum=0, maximum=3)
 
     @property
+    def available_reference_input_modes(self) -> tuple[ReferenceInputMode, ...]:
+        """Available input modes in wire-index order for the selected blade."""
+        return self.blade.reference_input_modes
+
+    @property
+    def reference_input_mode(self) -> ReferenceInputMode:
+        """Semantic input mode corresponding to the blade-specific wire index."""
+        blade = self.blade
+        index = self.reference
+        choices = blade.reference_input_modes
+        if not 0 <= index < len(choices):
+            raise RuntimeError(
+                f"Invalid reference input index {index} for blade {blade.name}"
+            )
+        return choices[index]
+
+    @reference_input_mode.setter
+    def reference_input_mode(self, value: ReferenceInputMode) -> None:
+        if not isinstance(value, ReferenceInputMode):
+            raise TypeError("reference_input_mode must be a ReferenceInputMode")
+        blade = self.blade
+        try:
+            index = blade.reference_input_modes.index(value)
+        except ValueError as error:
+            raise ValueError(
+                f"{value.name} is not available for blade {blade.name}"
+            ) from error
+        self.reference = index
+
+    @property
     def reference_output(self) -> int:
         """Blade-dependent reference output mode index."""
         return self._get_integer("output")
@@ -333,6 +479,36 @@ class MC2000B:
     @reference_output.setter
     def reference_output(self, value: int) -> None:
         self._set_integer("output", value, minimum=0, maximum=4)
+
+    @property
+    def available_reference_output_modes(self) -> tuple[ReferenceOutputMode, ...]:
+        """Available output modes in wire-index order for the selected blade."""
+        return self.blade.reference_output_modes
+
+    @property
+    def reference_output_mode(self) -> ReferenceOutputMode:
+        """Semantic output mode corresponding to the blade-specific wire index."""
+        blade = self.blade
+        index = self.reference_output
+        choices = blade.reference_output_modes
+        if not 0 <= index < len(choices):
+            raise RuntimeError(
+                f"Invalid reference output index {index} for blade {blade.name}"
+            )
+        return choices[index]
+
+    @reference_output_mode.setter
+    def reference_output_mode(self, value: ReferenceOutputMode) -> None:
+        if not isinstance(value, ReferenceOutputMode):
+            raise TypeError("reference_output_mode must be a ReferenceOutputMode")
+        blade = self.blade
+        try:
+            index = blade.reference_output_modes.index(value)
+        except ValueError as error:
+            raise ValueError(
+                f"{value.name} is not available for blade {blade.name}"
+            ) from error
+        self.reference_output = index
 
     @property
     def on_cycle(self) -> float:

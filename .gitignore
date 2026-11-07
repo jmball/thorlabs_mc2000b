@@ -205,6 +205,9 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Local manufacturer references used during development
+/ref/
+
 # Ruff stuff:
 .ruff_cache/
 

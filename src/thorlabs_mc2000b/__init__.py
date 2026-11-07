@@ -2,11 +2,24 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from .mc2000b import MC2000B
+from .mc2000b import (
+    MC2000B,
+    Blade,
+    BladeGeometry,
+    ReferenceInputMode,
+    ReferenceOutputMode,
+)
 
 try:
     __version__ = version("thorlabs_mc2000b")
 except PackageNotFoundError:
     __version__ = "0.0.0"
 
-__all__ = ["MC2000B", "__version__"]
+__all__ = [
+    "Blade",
+    "BladeGeometry",
+    "MC2000B",
+    "ReferenceInputMode",
+    "ReferenceOutputMode",
+    "__version__",
+]

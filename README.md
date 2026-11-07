@@ -23,6 +23,8 @@ manager = pyvisa.ResourceManager("@py")
 with MC2000B() as chopper:
     chopper.connect("ASRL2::INSTR", resource_manager=manager)
     print(chopper.frequency)
+    print(chopper.available_reference_input_modes)
+    print(chopper.blade.geometry)
     chopper.enable = False  # Stop the motor before disconnecting.
 ```
 

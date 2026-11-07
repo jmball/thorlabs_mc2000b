@@ -7,7 +7,7 @@ import time
 
 import pyvisa
 
-from thorlabs_mc2000b import MC2000B
+from thorlabs_mc2000b import MC2000B, Blade, ReferenceInputMode, ReferenceOutputMode
 
 
 def parse_args() -> argparse.Namespace:
@@ -34,15 +34,20 @@ def main() -> int:
 
             # This selects the blade type in the controller. Install the
             # matching physical blade before running this example.
-            chopper.blade = 6  # MC1F10HP
-            chopper.reference = 0  # INT-OUTER for MC1F10HP
-            chopper.reference_output = 2  # INNER for MC1F10HP
+            chopper.blade = Blade.MC1F10HP
+            chopper.reference_input_mode = ReferenceInputMode.INTERNAL_OUTER
+            chopper.reference_output_mode = ReferenceOutputMode.INNER
             chopper.frequency = 100.0  # Hz (within its 20 Hz–1 kHz inner range)
             chopper.phase = 0.0  # degrees
 
             print(f"Blade: {chopper.blade_name} (index {chopper.blade})")
-            print(f"Reference mode: {chopper.reference} (0 = INT-OUTER)")
-            print(f"Reference output mode: {chopper.reference_output} (2 = INNER)")
+            print(f"Blade geometry: {chopper.blade.geometry}")
+            print(
+                "Available reference input modes: "
+                f"{chopper.available_reference_input_modes}"
+            )
+            print(f"Reference mode: {chopper.reference_input_mode.name}")
+            print(f"Reference output mode: {chopper.reference_output_mode.name}")
             print(f"Frequency: {chopper.frequency:g} Hz")
             print(
                 f"Reference output frequency: {chopper.reference_output_frequency:g} Hz"

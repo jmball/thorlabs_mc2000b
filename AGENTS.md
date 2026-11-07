@@ -1,5 +1,12 @@
 # Python quality checks
 
+For manufacturer protocol, blade-index, reference-mode, and geometry research,
+use the local manufacturer manual at `ref/MC2000B-EC-Manual.pdf`. If it is
+missing, download it from
+`https://moodle2.units.it/pluginfile.php/731176/mod_folder/content/0/MC2000B-EC-Manual.pdf`.
+The `ref/` directory is an untracked local reference copy; do not add it to the
+project.
+
 Use Ruff for Python linting and formatting, and ty for type checking. These
 tools are project development dependencies; install them with `uv sync --dev`.
 
