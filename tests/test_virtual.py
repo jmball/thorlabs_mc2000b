@@ -12,45 +12,101 @@ from thorlabs_mc2000b import (
     VirtualMC2000B,
 )
 
+_LIFECYCLE_DUNDERS = {"__init__", "__enter__", "__exit__"}
+
+
+def _public_members(driver_type):
+    """Return public properties and callables declared on the driver hierarchy."""
+    effective_names = set()
+    for base in reversed(driver_type.__mro__[:-1]):
+        effective_names.update(vars(base))
+    members = {}
+    for name in effective_names:
+        if name.startswith("_") and name not in _LIFECYCLE_DUNDERS:
+            continue
+        member = getattr(driver_type, name)
+        if isinstance(member, property) or callable(member):
+            members[name] = member
+    return members
+
+
+def _assert_driver_api_parity(hardware_type, virtual_type):
+    hardware_members = _public_members(hardware_type)
+    virtual_members = _public_members(virtual_type)
+    assert virtual_members.keys() == hardware_members.keys()
+
+    for name, hardware in hardware_members.items():
+        virtual = virtual_members[name]
+        assert isinstance(virtual, property) == isinstance(hardware, property), name
+        if isinstance(hardware, property):
+            assert (hardware.fget is None) == (virtual.fget is None), name
+            assert (hardware.fset is None) == (virtual.fset is None), name
+            for accessor in ("fget", "fset"):
+                hardware_accessor = getattr(hardware, accessor)
+                virtual_accessor = getattr(virtual, accessor)
+                if hardware_accessor is not None:
+                    assert inspect.signature(virtual_accessor) == inspect.signature(
+                        hardware_accessor
+                    ), f"{name}.{accessor} signature differs"
+        else:
+            hardware_signature = inspect.signature(hardware)
+            virtual_signature = inspect.signature(virtual)
+            if name == "__enter__":
+                # Both enter methods return their concrete driver type by design.
+                assert virtual_signature.parameters == hardware_signature.parameters
+                assert virtual_signature.return_annotation in {
+                    virtual_type,
+                    virtual_type.__name__,
+                }
+                assert hardware_signature.return_annotation in {
+                    hardware_type,
+                    hardware_type.__name__,
+                }
+            else:
+                assert virtual_signature == hardware_signature, name
+
 
 def test_public_properties_and_callable_signatures_match_hardware():
-    public = {
-        name
-        for name, member in vars(MC2000B).items()
-        if isinstance(member, property)
-        or (callable(member) and not name.startswith("_"))
-    }
-    virtual_public = {
-        name
-        for name, member in vars(VirtualMC2000B).items()
-        if isinstance(member, property)
-        or (callable(member) and not name.startswith("_"))
-    }
-    assert virtual_public == public
-    for name in ("__init__", "connect", "disconnect", "restore_defaults", "__exit__"):
-        assert inspect.signature(getattr(VirtualMC2000B, name)) == inspect.signature(
-            getattr(MC2000B, name)
-        )
-    for name in public:
-        hardware = getattr(MC2000B, name)
-        virtual = getattr(VirtualMC2000B, name)
-        if isinstance(hardware, property):
-            assert isinstance(virtual, property)
-            assert (hardware.fget is None) == (virtual.fget is None)
-            assert (hardware.fset is None) == (virtual.fset is None)
-            if hardware.fget is not None:
-                assert inspect.signature(virtual.fget) == inspect.signature(
-                    hardware.fget
-                )
-            if hardware.fset is not None:
-                assert inspect.signature(virtual.fset) == inspect.signature(
-                    hardware.fset
-                )
-    hardware_enter = inspect.signature(MC2000B.__enter__)
-    virtual_enter = inspect.signature(VirtualMC2000B.__enter__)
-    assert hardware_enter.parameters == virtual_enter.parameters
-    assert hardware_enter.return_annotation == "MC2000B"
-    assert virtual_enter.return_annotation == "VirtualMC2000B"
+    _assert_driver_api_parity(MC2000B, VirtualMC2000B)
+
+
+def test_api_parity_detects_new_hardware_method_and_signature_mismatch():
+    class Hardware:
+        def existing(self, value: int) -> None:
+            pass
+
+        def newly_added(self, value: str) -> None:
+            pass
+
+    class VirtualMissing:
+        def existing(self, value: int) -> None:
+            pass
+
+    with pytest.raises(AssertionError):
+        _assert_driver_api_parity(Hardware, VirtualMissing)
+
+    class VirtualMismatched:
+        def existing(self, value: int) -> None:
+            pass
+
+        def newly_added(self, value: int) -> None:
+            pass
+
+    with pytest.raises(AssertionError):
+        _assert_driver_api_parity(Hardware, VirtualMismatched)
+
+    class HardwareBase:
+        def inherited(self) -> None:
+            pass
+
+    class HardwareWithInherited(HardwareBase):
+        pass
+
+    class VirtualHidingInherited(HardwareBase):
+        inherited = None
+
+    with pytest.raises(AssertionError):
+        _assert_driver_api_parity(HardwareWithInherited, VirtualHidingInherited)
 
 
 def test_virtual_lifecycle_state_persistence_and_no_implicit_context_connect():
