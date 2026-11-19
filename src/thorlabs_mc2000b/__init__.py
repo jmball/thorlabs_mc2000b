@@ -9,6 +9,7 @@ from .mc2000b import (
     ReferenceInputMode,
     ReferenceOutputMode,
 )
+from .virtual import VirtualMC2000B
 
 try:
     __version__ = version("thorlabs_mc2000b")
@@ -21,5 +22,6 @@ __all__ = [
     "MC2000B",
     "ReferenceInputMode",
     "ReferenceOutputMode",
+    "VirtualMC2000B",
     "__version__",
 ]

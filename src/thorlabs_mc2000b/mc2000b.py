@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 import warnings
 from dataclasses import dataclass
 from enum import Enum, IntEnum
@@ -13,6 +12,8 @@ from typing import Any, Final
 import pyvisa
 from pyvisa import constants
 from pyvisa.resources import MessageBasedResource, SerialInstrument
+
+from ._validation import validate_flag, validate_float, validate_integer
 
 _LOGGER = logging.getLogger(__name__)
 ENCODING: Final[str] = "ASCII"
@@ -280,6 +281,11 @@ class MC2000B:
         if instr is not None:
             instr.close()
 
+    @property
+    def connected(self) -> bool:
+        """Whether a VISA instrument session is open."""
+        return self._instr is not None
+
     @staticmethod
     def _parse_response(response: str) -> str:
         """Validate and return a device response."""
@@ -327,13 +333,7 @@ class MC2000B:
         minimum: float | None = None,
         maximum: float | None = None,
     ) -> None:
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError("Value must be finite")
-        if minimum is not None and number < minimum:
-            raise ValueError(f"{command} must be at least {minimum:g}")
-        if maximum is not None and number > maximum:
-            raise ValueError(f"{command} must be at most {maximum:g}")
+        number = validate_float(command, value, minimum, maximum)
         self._write(f"{command}={number:g}")
 
     def _get_integer(self, command: str) -> int:
@@ -347,19 +347,14 @@ class MC2000B:
         minimum: int | None = None,
         maximum: int | None = None,
     ) -> None:
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError("Value must be finite")
-        if not number.is_integer():
-            raise ValueError(f"{command} must be an integer")
-        self._set_float(command, number, minimum=minimum, maximum=maximum)
+        number = validate_integer(command, value, minimum, maximum)
+        self._write(f"{command}={number:g}")
 
     def _get_flag(self, command: str) -> bool:
         return bool(self._get_integer(command))
 
     def _set_flag(self, command: str, value: bool) -> None:
-        if value not in (True, False, 0, 1):
-            raise ValueError(f"{command} must be True, False, 0, or 1")
+        value = validate_flag(command, value)
         self._set_integer(command, int(value))
 
     @property

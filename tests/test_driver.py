@@ -59,9 +59,11 @@ def test_connect_sets_documented_serial_framing_and_default_timeout(monkeypatch)
     resource = FakeSerial(responses={"id?": "MC2000B 2.1", "verbose=0": ""})
     manager = FakeManager(resource)
     device = MC2000B()
+    assert not device.connected
 
     device.connect("ASRL4::INSTR", resource_manager=manager)
 
+    assert device.connected
     assert manager.opened == ("ASRL4::INSTR", {"timeout": 2000})
     assert resource.encoding == "ASCII"
     assert resource.write_termination == "\r"
@@ -76,6 +78,7 @@ def test_connect_sets_documented_serial_framing_and_default_timeout(monkeypatch)
     assert resource.commands == ["id?", "verbose=0"]
     assert device.identity == "MC2000B 2.1"
     device.disconnect()
+    assert not device.connected
     assert resource.closed
 
 
@@ -474,6 +477,8 @@ def test_failed_setup_closes_opened_resource(monkeypatch):
     device = MC2000B()
     with pytest.raises(TypeError, match="message-based"):
         device.connect("ASRL1::INSTR", resource_manager=Manager())
+
+    assert not device.connected
     assert device._instr is None
     assert resource.closed
 
@@ -498,6 +503,7 @@ def test_failed_identity_or_verbose_setup_closes_resource_and_stays_disconnected
     with pytest.raises(RuntimeError, match=error):
         device.connect("ASRL1::INSTR", resource_manager=FakeManager(resource))
 
+    assert not device.connected
     assert resource.closed
     assert device._instr is None
     with pytest.raises(RuntimeError, match="not connected"):
@@ -505,8 +511,10 @@ def test_failed_identity_or_verbose_setup_closes_resource_and_stays_disconnected
 
     replacement = FakeResource(responses={"id?": "MC2000B 2.2"})
     device.connect("ASRL2::INSTR", resource_manager=FakeManager(replacement))
+    assert device.connected
     assert device.identity == "MC2000B 2.2"
     device.disconnect()
+    assert not device.connected
 
 
 def test_operations_fail_when_disconnected():
