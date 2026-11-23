@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import warnings
 from dataclasses import dataclass
 from enum import Enum, IntEnum
@@ -13,13 +14,16 @@ import pyvisa
 from pyvisa import constants
 from pyvisa.resources import MessageBasedResource, SerialInstrument
 
-from ._validation import validate_flag, validate_float, validate_integer
+from ._validation import validate_flag, validate_integer
 
 _LOGGER = logging.getLogger(__name__)
 ENCODING: Final[str] = "ASCII"
 WRITE_TERMINATION: Final[str] = "\r"
 READ_TERMINATION: Final[str] = ">"
 DEFAULT_TIMEOUT_MS: Final[int] = 2000
+# Observed with firmware 4.16: input is dropped up to ~110 ms after some write
+# acknowledgements (see MC2000B._write). Not documented in the manual.
+WRITE_SETTLE_S: Final[float] = 0.15
 _NOT_CONNECTED: Final[str] = "Instrument is not connected"
 _FIXED_OPTIONS = frozenset(
     {
@@ -61,6 +65,16 @@ class Blade(IntEnum):
     def geometry(self) -> BladeGeometry:
         """Documented chopping apertures; unknown counts are ``None``."""
         return _BLADE_GEOMETRY[self]
+
+    @property
+    def frequency_range(self) -> tuple[int, int] | None:
+        """Documented internal reference frequency limits in Hz, if known.
+
+        For dual-frequency blades the reference sets the outer track, so the
+        outer range applies. MC1F10HP is ``None`` because the manual gives
+        separate inner and outer ranges without saying which ``freq`` uses.
+        """
+        return _FREQUENCY_RANGE[self]
 
     @property
     def reference_input_modes(self) -> tuple[ReferenceInputMode, ...]:
@@ -129,6 +143,25 @@ _BLADE_GEOMETRY: Final[dict[Blade, BladeGeometry]] = {
     Blade.MC2F5360: BladeGeometry(outer_slots=60, inner_slots=53),
 }
 
+# Manual chapters 3 and 12. Firmware 4.16 enforced MC1F10's 20-1000 Hz exactly.
+_FREQUENCY_RANGE: Final[dict[Blade, tuple[int, int] | None]] = {
+    Blade.MC1F2: (4, 200),
+    Blade.MC1F10: (20, 1000),
+    Blade.MC1F15: (30, 1500),
+    Blade.MC1F30: (60, 3000),
+    Blade.MC1F60: (120, 6000),
+    Blade.MC1F100: (200, 10000),
+    Blade.MC1F10HP: None,
+    Blade.MC1F2P10: (4, 200),
+    Blade.MC1F6P10: (12, 600),
+    Blade.MC1F10A: (20, 1000),
+    Blade.MC2F330: (60, 3000),
+    Blade.MC2F47: (14, 700),
+    Blade.MC2F57B: (14, 700),
+    Blade.MC2F860: (120, 6000),
+    Blade.MC2F5360: (120, 6000),
+}
+
 _REFERENCE_INPUT_CHOICES: Final[dict[Blade, tuple[ReferenceInputMode, ...]]] = {
     blade: (
         (
@@ -181,13 +214,14 @@ def _discard_fixed_options(options: dict[str, Any]) -> None:
 class MC2000B:
     """Control an MC2000B over its USB virtual serial port.
 
-    Commands are sent as ASCII followed by carriage return. The controller's
-    ``>`` prompt terminates each response. A finite timeout of 2000 ms is used
-    unless the caller supplies a PyVISA timeout.
+    Commands are sent as ASCII followed by carriage return. The controller
+    echoes each command and ends each response with a ``> `` prompt. A finite
+    timeout of 2000 ms is used unless the caller supplies a PyVISA timeout.
     """
 
     def __init__(self) -> None:
         self._instr: MessageBasedResource | None = None
+        self._ready_at = 0.0
 
     def __enter__(self) -> MC2000B:
         return self
@@ -295,13 +329,45 @@ class MC2000B:
         return text
 
     def _query(self, command: str) -> str:
-        if self._instr is None:
+        """Send a command and return the reply from its echoed, prompted frame.
+
+        Firmware 4.16 frames each exchange as ``<command>\\r[<reply>\\r]> ``.
+        Error replies embed a ``>`` (``Command error> CMD_FAIL\\r> ``), so a
+        frame is complete only when the read ending at ``>`` ends with CR. The
+        prompt's trailing space is consumed at the start of the next frame.
+        """
+        instr = self._instr
+        if instr is None:
             raise RuntimeError(_NOT_CONNECTED)
-        return self._parse_response(self._instr.query(command))
+        wait = self._ready_at - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        instr.write(command)
+        chunks = [instr.read()]
+        if not chunks[0].endswith("\r"):
+            chunks.append(instr.read())
+        frame = READ_TERMINATION.join(chunks).removeprefix(" ")
+        echo = command + "\r"
+        if not frame.startswith(echo) or not frame.endswith("\r"):
+            raise RuntimeError(
+                f"Unexpected MC2000B response framing to {command!r}: {frame!r}; "
+                "reconnect to resynchronize"
+            )
+        return self._parse_response(frame[len(echo) : -1])
 
     def _write(self, command: str) -> str:
-        """Send a command and consume its prompt-terminated acknowledgement."""
-        return self._query(command)
+        """Send a command and consume its prompt-terminated acknowledgement.
+
+        Firmware 4.16 acknowledges ``freq``, ``phase``, ``nharmonic``,
+        ``dharmonic``, and ``oncycle`` writes before it is ready, then drops
+        all but the first two characters of input arriving roughly 10-110 ms
+        after the prompt. The next command therefore waits until
+        ``WRITE_SETTLE_S`` after any write, including rejected ones.
+        """
+        try:
+            return self._query(command)
+        finally:
+            self._ready_at = time.monotonic() + WRITE_SETTLE_S
 
     @property
     def commands(self) -> str:
@@ -325,30 +391,20 @@ class MC2000B:
     def _get_float(self, command: str) -> float:
         return float(self._query(command + "?"))
 
-    def _set_float(
-        self,
-        command: str,
-        value: float,
-        *,
-        minimum: float | None = None,
-        maximum: float | None = None,
-    ) -> None:
-        number = validate_float(command, value, minimum, maximum)
-        self._write(f"{command}={number:g}")
-
     def _get_integer(self, command: str) -> int:
         return int(self._query(command + "?"))
 
     def _set_integer(
         self,
         command: str,
-        value: int,
+        value: float,
         *,
         minimum: int | None = None,
         maximum: int | None = None,
     ) -> None:
+        # Firmware 4.16 accepts only plain digits: "20.0" and "1e2" are invalid.
         number = validate_integer(command, value, minimum, maximum)
-        self._write(f"{command}={number:g}")
+        self._write(f"{command}={int(number)}")
 
     def _get_flag(self, command: str) -> bool:
         return bool(self._get_integer(command))
@@ -359,12 +415,16 @@ class MC2000B:
 
     @property
     def frequency(self) -> float:
-        """Internal reference frequency, in Hz."""
+        """Internal reference frequency, in whole Hz.
+
+        The controller enforces the blade's range (see ``Blade.frequency_range``)
+        and reports ``CMD_ARG_RANGE_ERR`` outside it.
+        """
         return self._get_float("freq")
 
     @frequency.setter
     def frequency(self, value: float) -> None:
-        self._set_float("freq", value)
+        self._set_integer("freq", value)
 
     @property
     def reference_output_frequency(self) -> float:
@@ -411,12 +471,12 @@ class MC2000B:
 
     @property
     def phase(self) -> float:
-        """Phase adjustment, in degrees (0 to 360)."""
+        """Phase adjustment, in whole degrees (0 to 360)."""
         return self._get_float("phase")
 
     @phase.setter
     def phase(self, value: float) -> None:
-        self._set_float("phase", value, minimum=0, maximum=360)
+        self._set_integer("phase", value, minimum=0, maximum=360)
 
     @property
     def enable(self) -> bool:
@@ -507,12 +567,12 @@ class MC2000B:
 
     @property
     def on_cycle(self) -> float:
-        """Output on-cycle percentage (1 to 50)."""
+        """Output on-cycle, in whole percent (1 to 50)."""
         return self._get_float("oncycle")
 
     @on_cycle.setter
     def on_cycle(self, value: float) -> None:
-        self._set_float("oncycle", value, minimum=1, maximum=50)
+        self._set_integer("oncycle", value, minimum=1, maximum=50)
 
     @property
     def intensity(self) -> int:

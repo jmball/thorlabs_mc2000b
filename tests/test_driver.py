@@ -4,6 +4,7 @@ import inspect
 import math
 
 import pytest
+import pyvisa
 
 from thorlabs_mc2000b import (
     MC2000B,
@@ -15,18 +16,27 @@ from thorlabs_mc2000b import (
 
 
 class FakeResource:
+    """Reproduce firmware 4.16 wire framing: ``<echo>\\r[<reply>\\r]> ``."""
+
     def __init__(self, response: str = "", responses: dict[str, str] | None = None):
         self.response = response
         self.responses = responses or {}
         self.commands: list[str] = []
         self.closed = False
+        self.pending = ""
 
-    def query(self, command: str) -> str:
+    def write(self, command: str) -> None:
         self.commands.append(command)
-        return self.responses.get(command, self.response)
+        reply = self.responses.get(command, self.response)
+        self.pending += command + "\r" + (reply + "\r" if reply else "") + "> "
 
     def read(self) -> str:
-        return ">"
+        """Read through the next ``>`` and drop it, as PyVISA does."""
+        message, found, self.pending = self.pending.partition(">")
+        if not found:
+            self.pending = message
+            raise pyvisa.errors.VisaIOError(pyvisa.constants.StatusCode.error_timeout)
+        return message
 
     def close(self) -> None:
         self.closed = True
@@ -126,9 +136,9 @@ def test_nonnumeric_getter_responses_raise_native_value_error(command, property_
 
 def test_numeric_getter_still_reports_instrument_errors():
     device = MC2000B()
-    device._instr = FakeResource(responses={"freq?": "Command error BAD_QUERY"})
+    device._instr = FakeResource(responses={"freq?": "Command error> CMD_NOT_DEFINED"})
 
-    with pytest.raises(RuntimeError, match="Command error BAD_QUERY"):
+    with pytest.raises(RuntimeError, match="Command error> CMD_NOT_DEFINED"):
         _ = device.frequency
 
 
@@ -176,13 +186,81 @@ def test_blade_name_rejects_invalid_index_returned_by_controller():
 
 
 def test_device_error_is_reported_without_driver_context():
-    resource = FakeResource(responses={"blade=3": "Command error OUT_OF_RANGE"})
+    resource = FakeResource(responses={"blade=3": "Command error> CMD_FAIL"})
     device = MC2000B()
     device._instr = resource
 
     with pytest.raises(RuntimeError) as error:
         device.blade = 3
-    assert str(error.value) == "Command error OUT_OF_RANGE"
+    assert str(error.value) == "Command error> CMD_FAIL"
+
+
+class WireResource(FakeResource):
+    """Replay raw bytes captured from firmware 4.16 after each write."""
+
+    def __init__(self, wire: dict[str, str]):
+        super().__init__()
+        self.wire = wire
+
+    def write(self, command: str) -> None:
+        self.commands.append(command)
+        self.pending += self.wire[command]
+
+
+def test_echoed_frames_with_embedded_error_prompt_stay_aligned():
+    # Byte sequences observed from an MC2000B running firmware 4.16.
+    resource = WireResource(
+        {
+            "freq?": "freq?\r281\r> ",
+            "bogus?": "bogus?\rCommand error> CMD_NOT_DEFINED\r> ",
+            "verbose=0": "verbose=0\r> ",
+            "blade?": "blade?\r1\r> ",
+        }
+    )
+    device = MC2000B()
+    device._instr = resource
+
+    assert device.frequency == 281.0
+    with pytest.raises(RuntimeError, match=r"^Command error> CMD_NOT_DEFINED$"):
+        device._query("bogus?")
+    device.verbose = False
+    assert device.blade is Blade.MC1F10
+    assert resource.pending == " "
+
+
+def test_next_command_waits_for_write_settle_time_even_after_rejection(monkeypatch):
+    clock = [100.0]
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(mc2000b.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(mc2000b.time, "sleep", sleep)
+    device = MC2000B()
+    device._instr = FakeResource(
+        responses={"freq?": "150", "ref=1": "Command error> CMD_FAIL"}
+    )
+
+    device.frequency = 150
+    clock[0] += 0.05
+    assert device.frequency == 150.0
+    assert sleeps == [pytest.approx(mc2000b.WRITE_SETTLE_S - 0.05)]
+
+    with pytest.raises(RuntimeError, match="CMD_FAIL"):
+        device.reference = 1
+    _ = device.frequency
+    _ = device.frequency  # queries alone impose no delay
+    assert sleeps[1:] == [pytest.approx(mc2000b.WRITE_SETTLE_S)]
+
+
+def test_mismatched_echo_requires_resynchronization():
+    device = MC2000B()
+    device._instr = WireResource({"freq?": "blade?\r1\r> "})
+
+    with pytest.raises(RuntimeError, match="Unexpected MC2000B response framing"):
+        _ = device.frequency
 
 
 def test_fractional_integer_response_uses_native_int_error():
@@ -224,13 +302,18 @@ def test_float_setter_rejects_non_finite_values_before_io(value):
 @pytest.mark.parametrize(
     ("property_name", "value", "message"),
     [
-        ("phase", -0.1, "at least 0"),
-        ("phase", 360.1, "at most 360"),
+        ("phase", -1, "at least 0"),
+        ("phase", 361, "at most 360"),
+        ("phase", 45.5, "phase must be an integer"),
+        ("frequency", 150.37, "freq must be an integer"),
+        ("on_cycle", 25.5, "oncycle must be an integer"),
         ("harmonic_multiplier", 0, "at least 1"),
         ("harmonic_multiplier", 16, "at most 15"),
     ],
 )
-def test_setters_validate_ranges_before_io(property_name, value, message):
+def test_setters_validate_ranges_and_whole_numbers_before_io(
+    property_name, value, message
+):
     device = MC2000B()
     device._instr = FakeResource()
 
@@ -259,16 +342,35 @@ def test_integer_setters_reject_fractional_or_non_finite_values_before_io(
     assert device._instr.commands == []
 
 
-def test_numeric_setter_boundaries_are_accepted_with_existing_formatting():
+def test_numeric_setters_send_plain_integer_digits():
+    # Firmware 4.16 rejects "freq=20.0" and "freq=1e2" with CMD_ARG_INVALID.
     resource = FakeResource()
     device = MC2000B()
     device._instr = resource
 
     device.phase = 0
-    device.phase = 360
+    device.phase = 360.0
     device.blade = 0
     device.blade = 14
-    assert resource.commands == ["phase=0", "phase=360", "blade=0", "blade=14"]
+    device.frequency = 10000.0
+    device.on_cycle = 25.0
+    assert resource.commands == [
+        "phase=0",
+        "phase=360",
+        "blade=0",
+        "blade=14",
+        "freq=10000",
+        "oncycle=25",
+    ]
+
+
+def test_blade_frequency_ranges_follow_manual():
+    assert Blade.MC1F10.frequency_range == (20, 1000)
+    assert Blade.MC1F100.frequency_range == (200, 10000)
+    # Dual-frequency blades lock the outer track to the reference (manual 6.4.3).
+    assert Blade.MC2F57B.frequency_range == (14, 700)
+    assert Blade.MC2F5360.frequency_range == (120, 6000)
+    assert Blade.MC1F10HP.frequency_range is None
 
 
 def test_blade_enum_and_geometry_match_documented_indices_and_tracks():
@@ -488,8 +590,8 @@ def test_failed_setup_closes_opened_resource(monkeypatch):
     [
         ({"id?": "wrong model"}, "Unexpected MC2000B identification response"),
         (
-            {"id?": "MC2000B 2.1", "verbose=0": "Command error BAD_VERBOSE"},
-            "Command error BAD_VERBOSE",
+            {"id?": "MC2000B 2.1", "verbose=0": "Command error> CMD_FAIL"},
+            "Command error> CMD_FAIL",
         ),
     ],
 )

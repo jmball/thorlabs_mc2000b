@@ -26,6 +26,7 @@ def test_serial_backend_consumes_prompt_terminated_responses():
         "freq=200": "",
         "enable?": "0",
     }
+    # Firmware 4.16 echoes each command, and error text contains a prompt.
 
     def emulate():
         pending = b""
@@ -38,8 +39,9 @@ def test_serial_backend_consumes_prompt_terminated_responses():
                 command, pending = pending.split(b"\r", 1)
                 command = command.decode("ascii")
                 commands.append(command)
-                reply = replies.get(command, "Command error CMD_NOT_DEFINED")
-                os.write(master, f"{reply}\r\n>".encode("ascii"))
+                reply = replies.get(command, "Command error> CMD_NOT_DEFINED")
+                frame = command + "\r" + (reply + "\r" if reply else "") + "> "
+                os.write(master, frame.encode("ascii"))
 
     worker = threading.Thread(target=emulate, daemon=True)
     worker.start()
@@ -51,9 +53,18 @@ def test_serial_backend_consumes_prompt_terminated_responses():
                 timeout=300,
             )
             assert device.frequency == 125.5
+            with pytest.raises(RuntimeError, match="CMD_NOT_DEFINED"):
+                device._query("bogus?")
             device.frequency = 200
             assert device.enable is False
-        assert commands == ["id?", "verbose=0", "freq?", "freq=200", "enable?"]
+        assert commands == [
+            "id?",
+            "verbose=0",
+            "freq?",
+            "bogus?",
+            "freq=200",
+            "enable?",
+        ]
     finally:
         stopped.set()
         worker.join(timeout=2)

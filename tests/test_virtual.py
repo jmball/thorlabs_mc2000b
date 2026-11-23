@@ -120,12 +120,12 @@ def test_virtual_lifecycle_state_persistence_and_no_implicit_context_connect():
         device.connect("not-a-real-resource", timeout=1)
         assert device.connected
         assert device.verbose is False
-        device.frequency = 125.12345678
+        device.frequency = 125.0
         device.enable = True
     assert not device.connected
     device.disconnect()
     device.connect("still-not-a-resource")
-    assert device.frequency == 125.123
+    assert device.frequency == 125.0
     assert device.enable is True
     with pytest.raises(RuntimeError, match="Already connected"):
         device.connect("another")
@@ -144,7 +144,9 @@ def test_virtual_settings_validation_and_blade_named_modes():
     with pytest.raises(ValueError, match="not available"):
         device.reference_output_mode = ReferenceOutputMode.SUM
     with pytest.raises(ValueError, match="at most 360"):
-        device.phase = 360.1
+        device.phase = 361
+    with pytest.raises(ValueError, match="phase must be an integer"):
+        device.phase = 45.5
     with pytest.raises(ValueError, match="integer"):
         device.intensity = 2.5
 
@@ -152,18 +154,63 @@ def test_virtual_settings_validation_and_blade_named_modes():
 def test_virtual_readbacks_and_restore_preset():
     device = VirtualMC2000B()
     device.connect("virtual")
-    device.frequency = 250
-    assert device.input_frequency == 0
-    assert device.reference_output_frequency == 250
     device.blade = Blade.MC1F10
-    device.reference_input_mode = ReferenceInputMode.EXTERNAL
+    device.frequency = 250
+    assert device.input_frequency == 100  # held from the preset frequency
     assert device.reference_output_frequency == 0
     device.enable = True
+    assert device.input_frequency == 250
+    assert device.reference_output_frequency == 250
+    device.enable = False
+    device.frequency = 300
+    assert device.input_frequency == 250
+    device.reference_input_mode = ReferenceInputMode.EXTERNAL
+    device.enable = True
+    assert device.input_frequency == 0
+    assert device.reference_output_frequency == 0
     assert device.restore_defaults() == ""
     assert device.frequency == 100
     assert device.blade is Blade.MC1F2
     assert device.enable is False
     assert "freq?" in device.commands
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("reference", 0),
+        ("reference_output", 0),
+        ("reference_input_mode", ReferenceInputMode.INTERNAL_INNER),
+        ("reference_output_mode", ReferenceOutputMode.INNER),
+    ],
+)
+def test_virtual_rejects_reference_mode_changes_while_enabled(name, value):
+    # Firmware 4.16 rejects these even when the value is unchanged.
+    device = VirtualMC2000B()
+    device.connect("virtual")
+    device.enable = True
+    with pytest.raises(RuntimeError, match=r"^Command error> CMD_FAIL$"):
+        setattr(device, name, value)
+    assert (device.reference, device.reference_output) == (0, 0)
+    with pytest.raises(ValueError, match="at most 3"):
+        device.reference = 4  # local validation still happens first
+    device.enable = False
+    setattr(device, name, value)
+
+
+def test_virtual_frequency_follows_blade_range():
+    device = VirtualMC2000B()
+    device.connect("virtual")
+    device.blade = Blade.MC1F10
+    device.frequency = 20
+    device.frequency = 1000
+    for value in (19, 1001):
+        with pytest.raises(RuntimeError, match=r"^Command error> CMD_ARG_RANGE_ERR$"):
+            device.frequency = value
+    assert device.frequency == 1000.0
+    device.blade = Blade.MC1F10HP  # range unknown, so not checked
+    device.frequency = 5000
+    assert device.frequency == 5000.0
 
 
 def test_virtual_raw_reference_indices_are_preserved_across_blade_changes():
@@ -253,6 +300,9 @@ def test_all_read_operations_fail_disconnected_and_readonly_properties_reject_se
         ("phase", float("inf"), ValueError, "finite"),
         ("phase", 361, ValueError, "at most 360"),
         ("intensity", 2.5, ValueError, "integer"),
+        ("frequency", 150.37, ValueError, "integer"),
+        ("phase", 45.5, ValueError, "integer"),
+        ("on_cycle", 25.5, ValueError, "integer"),
         ("harmonic_multiplier", 0, ValueError, "at least 1"),
         ("enable", "yes", ValueError, "must be True, False, 0, or 1"),
         (
@@ -285,7 +335,8 @@ def test_virtual_context_exit_disconnects_when_body_raises():
 @pytest.mark.parametrize(
     ("name", "value", "expected"),
     [
-        ("frequency", 321.125, 321.125),
+        ("frequency", 150, 150.0),
+        ("phase", 45, 45.0),
         ("blade", 14, Blade.MC2F5360),
         ("harmonic_multiplier", 15, 15),
         ("harmonic_divider", 3, 3),

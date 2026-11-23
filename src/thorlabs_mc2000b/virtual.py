@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 
 import pyvisa
 
-from ._validation import validate_flag, validate_float, validate_integer
+from ._validation import validate_flag, validate_integer
 from .mc2000b import (
     _NOT_CONNECTED,
     Blade,
@@ -17,15 +17,25 @@ from .mc2000b import (
 )
 
 _T = TypeVar("_T")
+_COMMAND_FAIL = "Command error> CMD_FAIL"
+_ARG_RANGE_ERROR = "Command error> CMD_ARG_RANGE_ERR"
 
 
 class VirtualMC2000B:
     """Hardware-free MC2000B stand-in with the same public interface.
 
     Values use an explicit virtual preset rather than undocumented factory
-    defaults. Readbacks are deterministic: external input frequency is zero;
-    reference output frequency is the configured frequency for internal input
-    modes and zero for external modes. No wheel or timing behavior is modeled.
+    defaults. Readbacks are deterministic and follow firmware 4.16 with nothing
+    connected to the external reference input: in internal modes, input
+    frequency follows the configured frequency while enabled and holds the
+    last running value while disabled; it is zero in external modes;
+    reference output frequency is the configured frequency while enabled in an
+    internal mode and otherwise zero. Like the hardware, reference input and
+    output modes cannot be changed while enabled. Frequency, phase, and
+    on-cycle accept whole numbers only, and frequency is checked against
+    ``Blade.frequency_range`` when the range is known. Changing the blade does
+    not revalidate the stored frequency. No wheel or timing behavior is
+    modeled.
     Changing the blade preserves raw reference indices; a named mode read may
     then reject an index that is unavailable for the new blade.
     """
@@ -41,6 +51,8 @@ class VirtualMC2000B:
         self._harmonic_divider = 1
         self._phase = 0.0
         self._enable = False
+        # input? holds the frequency of the last internal-mode run.
+        self._held_input_frequency = self._frequency
         self._reference = 0
         self._reference_output = 0
         self._on_cycle = 50.0
@@ -122,34 +134,26 @@ class VirtualMC2000B:
         self._reset_state()
         return ""
 
-    def _set_float(
-        self,
-        name: str,
-        value: float,
-        minimum: float | None = None,
-        maximum: float | None = None,
-    ) -> float:
-        number = validate_float(name, value, minimum, maximum)
-        self._require_connected()
-        # Match the hardware driver's `:g` command serialization/readback.
-        return float(f"{number:g}")
-
     def _set_integer(
         self,
         name: str,
-        value: int,
+        value: float,
         minimum: int | None = None,
         maximum: int | None = None,
     ) -> int:
         number = validate_integer(name, value, minimum, maximum)
         self._require_connected()
-        rounded = float(f"{number:g}")
-        return int(rounded)
+        return int(number)
 
     def _set_flag(self, name: str, value: bool) -> bool:
         value = validate_flag(name, value)
         self._require_connected()
         return bool(value)
+
+    def _require_stopped(self) -> None:
+        # Firmware 4.16 rejects ``ref=`` and ``output=`` while enabled.
+        if self._enable:
+            raise RuntimeError(_COMMAND_FAIL)
 
     def _get(self, value: _T) -> _T:
         self._require_connected()
@@ -162,13 +166,21 @@ class VirtualMC2000B:
 
     @frequency.setter
     def frequency(self, value: float) -> None:
-        self._frequency = self._set_float("freq", value)
+        number = self._set_integer("freq", value)
+        limits = self.blade.frequency_range
+        if limits is not None and not limits[0] <= number <= limits[1]:
+            raise RuntimeError(_ARG_RANGE_ERROR)
+        self._frequency = float(number)
 
     @property
     def reference_output_frequency(self) -> float:
-        """Synthetic estimate: internal frequency, or zero for external input."""
-        mode = self.reference_input_mode
-        return self._get(0.0 if mode.value.startswith("external") else self._frequency)
+        """Synthetic estimate: internal frequency while enabled, otherwise zero.
+
+        Hardware (firmware 4.16) reads 0 Hz while disabled. External input
+        modes also read zero here because no external signal is modeled.
+        """
+        running = self._enable and not self._external_input()
+        return self._get(self._frequency if running else 0.0)
 
     @property
     def blade(self) -> Blade:
@@ -206,7 +218,7 @@ class VirtualMC2000B:
 
     @phase.setter
     def phase(self, value: float) -> None:
-        self._phase = self._set_float("phase", value, 0, 360)
+        self._phase = float(self._set_integer("phase", value, 0, 360))
 
     @property
     def enable(self) -> bool:
@@ -215,7 +227,13 @@ class VirtualMC2000B:
 
     @enable.setter
     def enable(self, value: bool) -> None:
-        self._enable = self._set_flag("enable", value)
+        enable = self._set_flag("enable", value)
+        if self._enable and not enable and not self._external_input():
+            self._held_input_frequency = self._frequency
+        self._enable = enable
+
+    def _external_input(self) -> bool:
+        return self.reference_input_mode.value.startswith("external")
 
     @property
     def reference(self) -> int:
@@ -224,7 +242,9 @@ class VirtualMC2000B:
 
     @reference.setter
     def reference(self, value: int) -> None:
-        self._reference = self._set_integer("ref", value, 0, 3)
+        number = self._set_integer("ref", value, 0, 3)
+        self._require_stopped()
+        self._reference = number
 
     @property
     def available_reference_input_modes(self) -> tuple[ReferenceInputMode, ...]:
@@ -260,7 +280,9 @@ class VirtualMC2000B:
 
     @reference_output.setter
     def reference_output(self, value: int) -> None:
-        self._reference_output = self._set_integer("output", value, 0, 4)
+        number = self._set_integer("output", value, 0, 4)
+        self._require_stopped()
+        self._reference_output = number
 
     @property
     def available_reference_output_modes(self) -> tuple[ReferenceOutputMode, ...]:
@@ -296,7 +318,7 @@ class VirtualMC2000B:
 
     @on_cycle.setter
     def on_cycle(self, value: float) -> None:
-        self._on_cycle = self._set_float("oncycle", value, 1, 50)
+        self._on_cycle = float(self._set_integer("oncycle", value, 1, 50))
 
     @property
     def intensity(self) -> int:
@@ -309,8 +331,16 @@ class VirtualMC2000B:
 
     @property
     def input_frequency(self) -> float:
-        """Synthetic external input readback, always zero."""
-        return self._get(0.0)
+        """Reference frequency of the current or last internal-mode run, in Hz.
+
+        Zero for external input. Matches firmware 4.16 with no signal on the
+        external reference input.
+        """
+        if self._external_input():
+            return self._get(0.0)
+        if self._enable:
+            return self._get(self._frequency)
+        return self._get(self._held_input_frequency)
 
     @property
     def verbose(self) -> bool:

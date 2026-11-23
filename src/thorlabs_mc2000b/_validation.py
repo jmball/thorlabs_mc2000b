@@ -23,7 +23,7 @@ def validate_float(
 
 def validate_integer(
     command: str,
-    value: int,
+    value: float,
     minimum: int | None = None,
     maximum: int | None = None,
 ) -> float:
