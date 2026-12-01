@@ -205,7 +205,9 @@ def test_virtual_frequency_follows_blade_range():
     device.frequency = 20
     device.frequency = 1000
     for value in (19, 1001):
-        with pytest.raises(RuntimeError, match=r"^Command error> CMD_ARG_RANGE_ERR$"):
+        with pytest.raises(
+            ValueError, match="MC1F10 frequency must be from 20 to 1000 Hz"
+        ):
             device.frequency = value
     assert device.frequency == 1000.0
     device.blade = Blade.MC1F10HP  # range unknown, so not checked

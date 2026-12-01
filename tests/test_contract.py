@@ -147,6 +147,8 @@ def test_frequency_limits_follow_installed_blade(chopper):
         chopper.frequency = value
         assert chopper.frequency == value
     for value in (minimum - 1, maximum + 1):
-        with pytest.raises(RuntimeError, match="CMD_ARG_RANGE_ERR"):
+        # Both drivers reject before writing; see test_hardware for the
+        # controller's own range check.
+        with pytest.raises(ValueError, match="frequency must be from"):
             chopper.frequency = value
     assert chopper.frequency == maximum

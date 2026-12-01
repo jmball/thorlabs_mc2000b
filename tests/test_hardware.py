@@ -45,3 +45,19 @@ def test_brief_spin_reaches_target_frequency_and_stops(chopper):
     finally:
         chopper.enable = False
     assert chopper.enable is False
+
+
+def test_controller_enforces_documented_frequency_range(chopper):
+    # Bypasses the driver's local check so the controller's own limits are
+    # compared with Blade.frequency_range.
+    limits = chopper.blade.frequency_range
+    if limits is None:
+        pytest.skip(f"{chopper.blade_name} has no single documented range")
+    minimum, maximum = limits
+    for value in (minimum, maximum):
+        chopper._write(f"freq={value}")
+        assert chopper.frequency == value
+    for value in (minimum - 1, maximum + 1):
+        with pytest.raises(RuntimeError, match="CMD_ARG_RANGE_ERR"):
+            chopper._write(f"freq={value}")
+    assert chopper.frequency == maximum

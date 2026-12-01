@@ -11,6 +11,7 @@ from thorlabs_mc2000b import (
     Blade,
     ReferenceInputMode,
     ReferenceOutputMode,
+    VirtualMC2000B,
     mc2000b,
 )
 
@@ -240,7 +241,7 @@ def test_next_command_waits_for_write_settle_time_even_after_rejection(monkeypat
     monkeypatch.setattr(mc2000b.time, "sleep", sleep)
     device = MC2000B()
     device._instr = FakeResource(
-        responses={"freq?": "150", "ref=1": "Command error> CMD_FAIL"}
+        responses={"blade?": "1", "freq?": "150", "ref=1": "Command error> CMD_FAIL"}
     )
 
     device.frequency = 150
@@ -305,7 +306,7 @@ def test_float_setter_rejects_non_finite_values_before_io(value):
         ("phase", -1, "at least 0"),
         ("phase", 361, "at most 360"),
         ("phase", 45.5, "phase must be an integer"),
-        ("frequency", 150.37, "freq must be an integer"),
+        ("frequency", 150.37, "frequency must be an integer"),
         ("on_cycle", 25.5, "oncycle must be an integer"),
         ("harmonic_multiplier", 0, "at least 1"),
         ("harmonic_multiplier", 16, "at most 15"),
@@ -344,7 +345,7 @@ def test_integer_setters_reject_fractional_or_non_finite_values_before_io(
 
 def test_numeric_setters_send_plain_integer_digits():
     # Firmware 4.16 rejects "freq=20.0" and "freq=1e2" with CMD_ARG_INVALID.
-    resource = FakeResource()
+    resource = FakeResource(responses={"blade?": str(int(Blade.MC1F100))})
     device = MC2000B()
     device._instr = resource
 
@@ -359,6 +360,7 @@ def test_numeric_setters_send_plain_integer_digits():
         "phase=360",
         "blade=0",
         "blade=14",
+        "blade?",
         "freq=10000",
         "oncycle=25",
     ]
@@ -371,6 +373,106 @@ def test_blade_frequency_ranges_follow_manual():
     assert Blade.MC2F57B.frequency_range == (14, 700)
     assert Blade.MC2F5360.frequency_range == (120, 6000)
     assert Blade.MC1F10HP.frequency_range is None
+
+
+@pytest.mark.parametrize(
+    ("blade", "value", "expected"),
+    [
+        (Blade.MC1F10, 150, 150),  # in range
+        (Blade.MC1F10, 150.0, 150),  # whole-valued float
+        (Blade.MC1F10, 20, 20),  # lower boundary
+        (Blade.MC1F10, 1000, 1000),  # upper boundary
+        (Blade.MC2F5360, 6000, 6000),  # dual blade uses the outer range
+        (Blade.MC1F10HP, 20000, 20000),  # unknown range: whole hertz only
+    ],
+)
+def test_validate_frequency_accepts_whole_hertz_in_range(blade, value, expected):
+    result = blade.validate_frequency(value)
+    assert result == expected
+    assert type(result) is int
+
+
+@pytest.mark.parametrize(
+    ("blade", "value", "message"),
+    [
+        (Blade.MC1F10, 19, "MC1F10 frequency must be from 20 to 1000 Hz"),
+        (Blade.MC1F10, 1001, "MC1F10 frequency must be from 20 to 1000 Hz"),
+        (Blade.MC1F2, 0, "MC1F2 frequency must be from 4 to 200 Hz"),
+        (Blade.MC1F10, 150.5, "frequency must be an integer"),
+        (Blade.MC1F10HP, 100.5, "frequency must be an integer"),
+        (Blade.MC1F10, float("nan"), "finite"),
+        (Blade.MC1F10HP, float("inf"), "finite"),
+    ],
+)
+def test_validate_frequency_rejects_invalid_values(blade, value, message):
+    with pytest.raises(ValueError, match=message):
+        blade.validate_frequency(value)
+
+
+def test_hardware_frequency_setter_checks_queried_blade_before_writing():
+    resource = FakeResource(responses={"blade?": "1"})
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(ValueError, match="frequency must be an integer"):
+        device.frequency = 150.5
+    assert resource.commands == []  # whole-hertz check needs no I/O
+    with pytest.raises(ValueError, match="from 20 to 1000 Hz"):
+        device.frequency = 1001
+    assert resource.commands == ["blade?"]  # range checked, nothing written
+    device.frequency = 1000
+    assert resource.commands == ["blade?", "blade?", "freq=1000"]
+
+
+def test_controller_range_error_still_surfaces_for_unknown_range():
+    resource = FakeResource(
+        responses={"blade?": "6", "freq=20000": "Command error> CMD_ARG_RANGE_ERR"}
+    )
+    device = MC2000B()
+    device._instr = resource
+
+    with pytest.raises(RuntimeError, match=r"^Command error> CMD_ARG_RANGE_ERR$"):
+        device.frequency = 20000
+    assert resource.commands == ["blade?", "freq=20000"]
+
+
+@pytest.mark.parametrize(
+    ("blade", "value"),
+    [
+        (Blade.MC1F10, 150),
+        (Blade.MC1F10, 20),
+        (Blade.MC1F10, 1000),
+        (Blade.MC1F10, 19),
+        (Blade.MC1F10, 1001),
+        (Blade.MC1F10, 150.5),
+        (Blade.MC1F10, float("nan")),
+        (Blade.MC2F47, 700),
+        (Blade.MC2F47, 701),
+        (Blade.MC1F10HP, 20000),
+    ],
+)
+def test_frequency_setter_parity_between_hardware_and_virtual(blade, value):
+    def outcome(device):
+        try:
+            device.frequency = value
+        except ValueError as error:
+            return "ValueError", str(error)
+        return "accepted", None
+
+    hardware = MC2000B()
+    resource = FakeResource(responses={"blade?": str(int(blade))})
+    hardware._instr = resource
+    virtual = VirtualMC2000B()
+    virtual.connect("virtual")
+    virtual.blade = blade
+
+    result = outcome(hardware)
+    assert outcome(virtual) == result
+    if result[0] == "accepted":
+        assert resource.commands[-1] == f"freq={int(value)}"
+        assert virtual.frequency == float(value)
+    else:
+        assert not any(command.startswith("freq=") for command in resource.commands)
 
 
 def test_blade_enum_and_geometry_match_documented_indices_and_tracks():

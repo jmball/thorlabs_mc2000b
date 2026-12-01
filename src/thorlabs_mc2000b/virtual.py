@@ -18,7 +18,6 @@ from .mc2000b import (
 
 _T = TypeVar("_T")
 _COMMAND_FAIL = "Command error> CMD_FAIL"
-_ARG_RANGE_ERROR = "Command error> CMD_ARG_RANGE_ERR"
 
 
 class VirtualMC2000B:
@@ -32,8 +31,8 @@ class VirtualMC2000B:
     reference output frequency is the configured frequency while enabled in an
     internal mode and otherwise zero. Like the hardware, reference input and
     output modes cannot be changed while enabled. Frequency, phase, and
-    on-cycle accept whole numbers only, and frequency is checked against
-    ``Blade.frequency_range`` when the range is known. Changing the blade does
+    on-cycle accept whole numbers only, and frequency is checked with
+    ``Blade.validate_frequency`` for the selected blade. Changing the blade does
     not revalidate the stored frequency. No wheel or timing behavior is
     modeled.
     Changing the blade preserves raw reference indices; a named mode read may
@@ -166,11 +165,8 @@ class VirtualMC2000B:
 
     @frequency.setter
     def frequency(self, value: float) -> None:
-        number = self._set_integer("freq", value)
-        limits = self.blade.frequency_range
-        if limits is not None and not limits[0] <= number <= limits[1]:
-            raise RuntimeError(_ARG_RANGE_ERROR)
-        self._frequency = float(number)
+        validate_integer("frequency", value)
+        self._frequency = float(self.blade.validate_frequency(value))
 
     @property
     def reference_output_frequency(self) -> float:

@@ -35,6 +35,26 @@ The protocol follows Chapters 7–8 of the
 [Thorlabs MC2000B User Guide, Rev B (2023)](https://moodle2.units.it/pluginfile.php/731176/mod_folder/content/0/MC2000B-EC-Manual.pdf).
 Hardware operation has been verified with firmware 4.16 and an MC1F10 blade.
 
+### Frequency validation
+
+Firmware 4.16 accepts only whole-hertz `freq` values within the blade's range.
+To reject a frequency before connecting or before the blade is selected, use
+`Blade.validate_frequency`, which performs no I/O and raises `ValueError`:
+
+```python
+from thorlabs_mc2000b import Blade
+
+frequency = Blade.MC1F10.validate_frequency(281.0)  # returns 281
+```
+
+Both drivers apply the same check to the currently selected blade before
+writing a frequency. `MC2000B` queries the blade on every frequency write
+rather than caching it, because the blade can be changed from the front panel.
+The controller remains the final authority: its `CMD_ARG_RANGE_ERR` is raised
+as `RuntimeError`. MC1F10HP has no known range (`frequency_range` is `None`),
+so only the whole-hertz rule is checked for it. See
+[open hardware questions](#open-hardware-questions).
+
 For hardware-free application development, `VirtualMC2000B` provides the same
 public settings interface without opening a VISA resource:
 
@@ -100,5 +120,34 @@ uv run ruff check .
 uv run ruff format --check .
 uv run ty check
 ```
+
+## Open hardware questions
+
+- **MC1F10HP frequency range.** Manual chapter 3 gives 20 Hz–1 kHz; chapter 12
+  gives outer 200 Hz–10 kHz and inner 20 Hz–1 kHz without saying which one
+  `freq` sets in each reference mode. `Blade.MC1F10HP.frequency_range` stays
+  `None` until this is measured.
+- **Fractional frequency on precision blades.** Chapter 12 lists 0.1 Hz
+  resolution for 10/100-slot blades and 0.01 Hz for 2-slot blades. Firmware 4.16
+  rejected fractional `freq` arguments with MC1F10, but this has not been tested
+  with those blades selected, so the whole-hertz rule applies to all blades.
+
+Both can be checked without spinning a mismatched blade, because only the
+controller's blade setting changes and the motor stays disabled throughout:
+
+1. Record every setting (`blade?`, `ref?`, `output?`, `freq?`, `phase?`,
+   `nharmonic?`, `dharmonic?`, `oncycle?`, `enable?`), then send `enable=0`.
+2. Send `blade=6` (MC1F10HP) and read back `blade?`, `ref?`, and `freq?`.
+3. For `ref=0` (INT-OUTER) and `ref=1` (INT-INNER), send raw `freq=` values
+   19, 20, 199, 200, 1000, 1001, 10000, 10001, then `freq=100.5` and
+   `freq=100.25`. Record each acknowledgement, `CMD_ARG_RANGE_ERR`, or
+   `CMD_ARG_INVALID`, and the `freq?` readback after each accepted value.
+4. Repeat the fractional writes with `blade=0` (MC1F2).
+5. Restore the original blade first, then the recorded settings, and confirm
+   each readback. Never send `enable=1` while the blade setting differs from
+   the installed blade.
+
+The blade setting is stored in the controller, so a power or connection loss
+mid-check leaves the wrong blade selected; confirm it before the next run.
 
 See [LICENSE](LICENSE) for license terms.

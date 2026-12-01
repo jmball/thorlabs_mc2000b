@@ -76,6 +76,41 @@ class Blade(IntEnum):
         """
         return _FREQUENCY_RANGE[self]
 
+    def validate_frequency(self, value: float) -> int:
+        """Check an internal reference frequency for this blade without I/O.
+
+        Use this to reject a frequency before the blade is selected on the
+        controller. Both drivers apply the same check before writing ``freq``,
+        and the controller remains the final authority.
+
+        Parameters
+        ----------
+        value : float
+            Frequency in Hz. It must be finite and a whole number of hertz
+            (firmware 4.16 rejects fractional ``freq`` arguments). The manual
+            lists 0.1 Hz and 0.01 Hz resolution for the higher-precision
+            blades, but fractional commands have only been tested with MC1F10.
+
+        Returns
+        -------
+        int
+            The frequency in Hz, as sent to the controller.
+
+        Raises
+        ------
+        ValueError
+            If the value is non-finite, fractional, or outside
+            ``frequency_range``. No range check is made when the range is
+            unknown (``None``).
+        """
+        number = int(validate_integer("frequency", value))
+        limits = self.frequency_range
+        if limits is not None and not limits[0] <= number <= limits[1]:
+            raise ValueError(
+                f"{self.name} frequency must be from {limits[0]} to {limits[1]} Hz"
+            )
+        return number
+
     @property
     def reference_input_modes(self) -> tuple[ReferenceInputMode, ...]:
         """Reference input choices supported by this blade."""
@@ -417,14 +452,19 @@ class MC2000B:
     def frequency(self) -> float:
         """Internal reference frequency, in whole Hz.
 
-        The controller enforces the blade's range (see ``Blade.frequency_range``)
-        and reports ``CMD_ARG_RANGE_ERR`` outside it.
+        Setting checks whole hertz before any I/O, then queries ``blade?`` and
+        applies ``Blade.validate_frequency``. The blade is queried on every
+        write rather than cached because it can be changed from the front
+        panel. A controller ``CMD_ARG_RANGE_ERR`` is still raised as
+        ``RuntimeError``.
         """
         return self._get_float("freq")
 
     @frequency.setter
     def frequency(self, value: float) -> None:
-        self._set_integer("freq", value)
+        validate_integer("frequency", value)
+        number = self.blade.validate_frequency(value)
+        self._write(f"freq={number}")
 
     @property
     def reference_output_frequency(self) -> float:

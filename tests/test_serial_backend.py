@@ -23,6 +23,7 @@ def test_serial_backend_consumes_prompt_terminated_responses():
         "id?": "THORLABS MC2000B 2.1",
         "verbose=0": "",
         "freq?": "125.5",
+        "blade?": "1",
         "freq=200": "",
         "enable?": "0",
     }
@@ -62,6 +63,7 @@ def test_serial_backend_consumes_prompt_terminated_responses():
             "verbose=0",
             "freq?",
             "bogus?",
+            "blade?",
             "freq=200",
             "enable?",
         ]
